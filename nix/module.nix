@@ -46,6 +46,17 @@ in {
       '';
     };
 
+    allowFrom = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      example = ["100.64.0.0/10" "fd7a:115c:a1e0::/48"];
+      description = ''
+        Networks besides localhost that may connect, enforced by systemd
+        ({manpage}`systemd.resource-control(5)` IPAddressAllow) whether or
+        not the firewall is on.
+      '';
+    };
+
     firewallInterfaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -101,6 +112,8 @@ in {
         LockPersonality = true;
         NoNewPrivileges = true;
         CapabilityBoundingSet = "";
+        IPAddressDeny = "any";
+        IPAddressAllow = ["localhost"] ++ cfg.allowFrom;
         # AF_UNIX: the nix daemon and systemd.
         RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];
         SystemCallArchitectures = "native";
