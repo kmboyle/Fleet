@@ -1,0 +1,48 @@
+# Fleet
+
+See what your NixOS hosts are running and what changed: a timeline of
+system generations, package-level diffs between any two of them (or since
+boot), and how stale each flake input is.
+
+## Status
+
+- [x] v0, one host: Go agent, generation timeline, closure diffs, input ages
+- [ ] v1, the fleet: `services.fleet-agent` NixOS module on every host, an
+      aggregator, "behind" and "failed upgrade" warnings
+- [ ] v2: interactive closure graph (Rust → WASM layout)
+
+## Run it
+
+```bash
+nix run . -- -flake-lock ~/nixos-config/flake.lock   # http://localhost:8087
+```
+
+Read-only: the agent reads `/nix/var/nix/profiles`, `/run/current-system`,
+`/run/booted-system` and runs `nix path-info`. It changes nothing.
+
+Developing the UI with hot reload:
+
+```bash
+nix develop
+go run ./cmd/fleet-agent -flake-lock ~/nixos-config/flake.lock
+cd ui && npm install && npm run dev   # Vite proxies /api to the agent
+```
+
+## API
+
+| Endpoint | |
+|---|---|
+| `GET /api/host` | hostname, uptime, running and booted systems, generations |
+| `GET /api/sizes` | closure size per generation and of the booted system |
+| `GET /api/diff?from=447&to=448` | added, removed and updated packages, size deltas, rebuild count; `from`/`to` take a generation number, `running` or `booted` |
+| `GET /api/inputs` | the flake's direct inputs with revisions and ages |
+
+## How diffs work
+
+Each side's closure comes from `nix path-info --recursive --json` (cached
+forever: store paths are immutable). Paths are grouped by package name,
+split the way `builtins.parseDrvName` splits them, and compared by their
+sets of versions. So `systemd 262 +259.3` means a second systemd appeared
+alongside the first, usually a sign of a second nixpkgs in the closure:
+an input that doesn't `follows = "nixpkgs"`. "Rebuilt" counts paths whose
+name and version are unchanged but whose hash moved.
