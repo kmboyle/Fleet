@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestParseName(t *testing.T) {
 	tests := []struct {
@@ -35,5 +39,31 @@ func TestDecodeBothFormats(t *testing.T) {
 		if len(c) != 2 || c.Size() != 15 || c["aaa-x-1"].References[0] != "bbb-y-2" {
 			t.Errorf("%s: decoded %+v", name, c)
 		}
+	}
+}
+
+func TestDiskCache(t *testing.T) {
+	dir, storeDir := t.TempDir(), t.TempDir()
+	c := Closure{"aaa-x-1": {NarSize: 10, References: []string{"bbb-y-2"}}, "bbb-y-2": {NarSize: 5, References: []string{}}}
+	s := New(dir)
+	if err := writeCache(s.file("/nix/store/aaa-x-1"), c); err != nil {
+		t.Fatal(err)
+	}
+	// Served from disk: nix is never asked about a path that doesn't exist.
+	got, err := s.Closure(t.Context(), "/nix/store/aaa-x-1")
+	if err != nil || got.Size() != 15 || got["aaa-x-1"].References[0] != "bbb-y-2" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+
+	writeCache(s.file("/nix/store/ccc-z-3"), c)
+	os.Mkdir(filepath.Join(storeDir, "aaa-x-1"), 0o755)
+	if err := s.Prune(storeDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.file("/nix/store/aaa-x-1")); err != nil {
+		t.Errorf("pruned a live path: %v", err)
+	}
+	if _, err := os.Stat(s.file("/nix/store/ccc-z-3")); err == nil {
+		t.Error("kept a collected path")
 	}
 }

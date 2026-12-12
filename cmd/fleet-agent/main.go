@@ -1,12 +1,13 @@
 // Command fleet-agent reports what a NixOS host is running: its
 // generations, what changed between them, and how old its flake inputs are.
 //
-//	fleet-agent [-addr localhost:8087] [-flake-lock path] [-ui dir]
+//	fleet-agent [-addr localhost:8087] [-flake-lock path] [-cache-dir dir] [-ui dir]
 //
 //	GET /api/host                 hostname, running and booted systems, generations
 //	GET /api/sizes                closure size of every generation, and of the booted system
 //	GET /api/diff?from=447&to=448 package changes; from/to: a number, running, or booted
 //	GET /api/inputs               the flake's direct inputs (needs -flake-lock)
+//	GET /api/upgrade              the last unattended upgrade and the next one
 package main
 
 import (
@@ -26,6 +27,7 @@ import (
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/nixos"
 	"github.com/kmboyle/fleet/internal/store"
+	"github.com/kmboyle/fleet/internal/upgrade"
 )
 
 func main() {
@@ -33,15 +35,21 @@ func main() {
 	log.SetPrefix("fleet-agent: ")
 	addr := flag.String("addr", "localhost:8087", "listen address")
 	lock := flag.String("flake-lock", "", "the host's flake.lock, for input ages")
+	cache := flag.String("cache-dir", "", "keep closures here across restarts (empty: memory only)")
 	ui := flag.String("ui", "", "built UI to serve at / (empty: API only)")
 	flag.Parse()
 
-	a := &agent{store: store.New(), flakeLock: *lock}
+	s := store.New(*cache)
+	if err := s.Prune("/nix/store"); err != nil {
+		log.Print(err)
+	}
+	a := &agent{store: s, flakeLock: *lock}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/host", a.host)
 	mux.HandleFunc("GET /api/sizes", a.sizes)
 	mux.HandleFunc("GET /api/diff", a.diff)
 	mux.HandleFunc("GET /api/inputs", a.inputs)
+	mux.HandleFunc("GET /api/upgrade", a.upgrade)
 	if *ui != "" {
 		mux.Handle("/", http.FileServer(http.Dir(*ui)))
 	}
@@ -162,6 +170,15 @@ func (a *agent) inputs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, in)
+}
+
+func (a *agent) upgrade(w http.ResponseWriter, r *http.Request) {
+	s, err := upgrade.Read(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, s)
 }
 
 func reply(w http.ResponseWriter, v any) {

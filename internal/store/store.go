@@ -4,9 +4,14 @@ package store
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -32,8 +37,11 @@ func (c Closure) Size() int64 {
 }
 
 // Store reads closures with `nix path-info`, caching each one forever:
-// a store path never changes, so neither does its closure.
+// a store path never changes, so neither does its closure. With a
+// directory the cache outlives the process, which matters on a Raspberry
+// Pi, where one closure walk takes many seconds.
 type Store struct {
+	dir   string // "" keeps the cache in memory only
 	mu    sync.Mutex
 	cache map[string]*entry
 }
@@ -44,7 +52,9 @@ type entry struct {
 	err     error
 }
 
-func New() *Store { return &Store{cache: map[string]*entry{}} }
+// New returns a Store caching closures in memory and, if dir isn't empty,
+// on disk there.
+func New(dir string) *Store { return &Store{dir: dir, cache: map[string]*entry{}} }
 
 // Closure returns the closure of a store path. Concurrent calls for the
 // same path share one `nix path-info` run.
@@ -57,7 +67,7 @@ func (s *Store) Closure(ctx context.Context, path string) (Closure, error) {
 	}
 	s.mu.Unlock()
 
-	e.once.Do(func() { e.closure, e.err = pathInfo(ctx, path) })
+	e.once.Do(func() { e.closure, e.err = s.load(ctx, path) })
 	if e.err != nil {
 		// Don't cache failures (a cancelled request, say).
 		s.mu.Lock()
@@ -65,6 +75,98 @@ func (s *Store) Closure(ctx context.Context, path string) (Closure, error) {
 		s.mu.Unlock()
 	}
 	return e.closure, e.err
+}
+
+// load reads a closure from the disk cache, or else from nix and then
+// saves it there.
+func (s *Store) load(ctx context.Context, path string) (Closure, error) {
+	if s.dir == "" {
+		return pathInfo(ctx, path)
+	}
+	file := s.file(path)
+	if c, err := readCache(file); err == nil {
+		return c, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("closure cache: %v", err)
+	}
+	c, err := pathInfo(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeCache(file, c); err != nil {
+		log.Printf("closure cache: %v", err)
+	}
+	return c, nil
+}
+
+const cacheExt = ".json.gz"
+
+func (s *Store) file(path string) string {
+	return filepath.Join(s.dir, filepath.Base(path)+cacheExt)
+}
+
+// Prune deletes cached closures of store paths that have since been
+// garbage collected.
+func (s *Store) Prune(storeDir string) error {
+	if s.dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), cacheExt)
+		if !ok {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(storeDir, name)); errors.Is(err, fs.ErrNotExist) {
+			if err := os.Remove(filepath.Join(s.dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func readCache(file string) (Closure, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	var c Closure
+	if err := json.NewDecoder(z).Decode(&c); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return c, nil
+}
+
+// writeCache writes through a temporary file so a crash never leaves a
+// truncated entry behind.
+func writeCache(file string, c Closure) error {
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	z := gzip.NewWriter(tmp)
+	if err := json.NewEncoder(z).Encode(c); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := z.Close(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
 }
 
 func pathInfo(ctx context.Context, path string) (Closure, error) {
