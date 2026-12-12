@@ -7,8 +7,11 @@ boot), and how stale each flake input is.
 ## Status
 
 - [x] v0, one host: Go agent, generation timeline, closure diffs, input ages
-- [ ] v1, the fleet: `services.fleet-agent` NixOS module on every host, an
-      aggregator, "behind" and "failed upgrade" warnings
+- [ ] v1, the fleet
+  - [x] `services.fleet-agent` NixOS module, reachable over Tailscale only
+  - [x] unattended-upgrade status (`/api/upgrade`), closure cache on disk
+  - [ ] hub: polls every agent, one page for the fleet, "behind" and
+        "failed upgrade" warnings
 - [ ] v2: interactive closure graph (Rust → WASM layout)
 
 ## Run it
