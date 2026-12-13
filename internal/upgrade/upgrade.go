@@ -5,6 +5,11 @@
 // The last run comes from the journal rather than from `systemctl show`:
 // with allowReboot an upgrade often ends in a reboot, and systemd forgets
 // a unit's result across boots.
+//
+// systemd normally logs a unit's lifecycle with structured fields
+// (MESSAGE_ID, UNIT, INVOCATION_ID). Where PID 1 logs to the kernel ring
+// buffer instead (LogTarget=kmsg, as on NixOS-WSL), only the text arrives,
+// so that is read as a fallback.
 package upgrade
 
 import (
@@ -15,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -71,7 +77,24 @@ func Read(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.Last, err = lastRun(journal, bootID())
+	boot := bootID()
+	if s.Last, err = lastRun(journal, boot); err != nil || s.Last != nil {
+		return s, err
+	}
+
+	out, err := run(ctx, "systemctl", "show", Service, "--property=Description", "--value")
+	if err != nil {
+		return nil, err
+	}
+	desc := strings.TrimSpace(string(out))
+	text, err := run(ctx, "journalctl", "--reverse", "--lines=20", "--output=json",
+		"--output-fields=MESSAGE,_BOOT_ID",
+		"SYSLOG_IDENTIFIER=systemd", "_TRANSPORT=kernel",
+		"--grep=^("+regexp.QuoteMeta(Service)+": |Starting "+regexp.QuoteMeta(desc)+`\.\.\.$)`)
+	if err != nil {
+		return nil, err
+	}
+	s.Last, err = lastRunText(text, desc, boot)
 	return s, err
 }
 
@@ -82,6 +105,7 @@ type entry struct {
 	ExitStatus   string `json:"EXIT_STATUS"`
 	BootID       string `json:"_BOOT_ID"`
 	Realtime     string `json:"__REALTIME_TIMESTAMP"` // microseconds
+	Message      string `json:"MESSAGE"`              // only for lastRunText
 }
 
 // lastRun pieces together the newest invocation from journal entries,
@@ -115,6 +139,52 @@ func lastRun(journal []byte, boot string) (*Run, error) {
 			if n, err := strconv.Atoi(e.ExitStatus); err == nil {
 				r.ExitStatus = &n
 			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if r != nil && r.Finished == 0 && boot != "" && runBoot != boot {
+		r.Result = "interrupted"
+	}
+	return r, nil
+}
+
+var (
+	failedText = regexp.MustCompile(`^` + regexp.QuoteMeta(Service) + `: Failed with result '([^']+)'\.$`)
+	exitedText = regexp.MustCompile(`^` + regexp.QuoteMeta(Service) + `: Main process exited, code=exited, status=(\d+)/`)
+)
+
+// lastRunText is lastRun for systemd's plain-text messages, newest first:
+// the newest run is everything back to its "Starting <description>...".
+func lastRunText(journal []byte, desc, boot string) (*Run, error) {
+	var r *Run
+	var runBoot string
+	sc := bufio.NewScanner(bytes.NewReader(journal))
+	for sc.Scan() {
+		var e entry
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			return nil, fmt.Errorf("journalctl output: %w", err)
+		}
+		if r == nil {
+			r = &Run{Result: "running"}
+			runBoot = e.BootID
+		}
+		at, _ := strconv.ParseInt(e.Realtime, 10, 64)
+		at /= 1e6
+		switch msg := e.Message; {
+		case msg == "Starting "+desc+"...":
+			r.Started = at
+		case msg == Service+": Deactivated successfully.":
+			r.Finished, r.Result = at, "success"
+		case failedText.MatchString(msg):
+			r.Finished, r.Result = at, failedText.FindStringSubmatch(msg)[1]
+		case exitedText.MatchString(msg):
+			n, _ := strconv.Atoi(exitedText.FindStringSubmatch(msg)[1])
+			r.ExitStatus = &n
+		}
+		if r.Started != 0 {
+			break
 		}
 	}
 	if err := sc.Err(); err != nil {
