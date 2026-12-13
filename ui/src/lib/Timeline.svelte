@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-  import { getDiff, type Diff, type Host } from './api'
+  import type { Diff, Host } from './api'
   import { ago, bytes, date } from './format'
 
   let {
@@ -14,11 +14,13 @@
     sizes,
     selected,
     onselect,
+    getDiff,
   }: {
     host: Host
     sizes: Record<string, number>
     selected: Selection | null
     onselect: (s: Selection) => void
+    getDiff: (from: Selector, to: Selector) => Promise<Diff>
   } = $props()
 
   type Entry =

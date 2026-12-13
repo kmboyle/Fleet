@@ -60,3 +60,12 @@ export function age(d: number): Age {
   if (d < 180) return { key: 'aging', label: 'aging' }
   return { key: 'stale', label: 'stale' }
 }
+
+/** The nixpkgs commit date in a NixOS version ("26.11.20261023.3ec6363"),
+ *  as YYYY-MM-DD; undefined without one. */
+export function nixpkgsDate(version = ''): string | undefined {
+  const m = version.match(/\.(\d{4})(\d{2})(\d{2})\.[0-9a-f]+$/)
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : undefined
+}
+
+export const isoDate = (unix: number) => new Date(unix * 1000).toISOString().slice(0, 10)

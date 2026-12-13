@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Input } from './api'
-  import { age, date, days } from './format'
+  import { age, date, days, isoDate, nixpkgsDate } from './format'
 
-  let { inputs, runningRev }: { inputs: Input[]; runningRev?: string } = $props()
+  let { inputs, runningVersion }: { inputs: Input[]; runningVersion?: string } = $props()
+  const runningRev = $derived(runningVersion?.split('.').at(-1))
 
   // Stalest first: that's what needs attention. Follows have no lock of
   // their own and go last.
@@ -16,16 +17,23 @@
   // Does the lock's nixpkgs match what the host is running?
   const nixpkgs = $derived(inputs.find((i) => i.name === 'nixpkgs'))
   const nixpkgsMatches = $derived(!!runningRev && !!nixpkgs?.rev?.startsWith(runningRev))
+  // Hosts that upgrade themselves with --update-input run ahead of it.
+  const nixpkgsAhead = $derived.by(() => {
+    const running = nixpkgsDate(runningVersion)
+    return !!running && !!nixpkgs?.lastModified && running > isoDate(nixpkgs.lastModified)
+  })
 </script>
 
 <section class="inputs card">
   <header>
     <h2>Flake inputs</h2>
     {#if nixpkgs && runningRev}
-      <span class="match" class:ok={nixpkgsMatches}>
+      <span class="match" class:ok={nixpkgsMatches || nixpkgsAhead}>
         {nixpkgsMatches
           ? `✓ running the locked nixpkgs (${runningRev})`
-          : `⚠ running nixpkgs ${runningRev}, lock has ${nixpkgs.rev?.slice(0, 7)}: rebuild to apply`}
+          : nixpkgsAhead
+            ? `↑ running nixpkgs ${runningRev}, newer than the lock's ${nixpkgs.rev?.slice(0, 7)}: upgraded on its own`
+            : `⚠ running nixpkgs ${runningRev}, lock has ${nixpkgs.rev?.slice(0, 7)}: rebuild to apply`}
       </span>
     {/if}
   </header>

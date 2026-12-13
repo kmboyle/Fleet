@@ -37,10 +37,26 @@
         '';
         meta.mainProgram = "fleet-agent";
       };
+
+      # Polls the agents and serves the same UI as a fleet overview.
+      hub = pkgs.buildGoModule {
+        pname = "fleet-hub";
+        version = "0.1.0";
+        src = ./.;
+        subPackages = ["cmd/fleet-hub"];
+        vendorHash = null;
+        nativeBuildInputs = [pkgs.makeWrapper];
+        postInstall = ''
+          wrapProgram $out/bin/fleet-hub --add-flags '-ui ${ui}'
+        '';
+        meta.mainProgram = "fleet-hub";
+      };
       default = agent;
     });
 
-    nixosModules.default = import ./nix/module.nix self;
+    nixosModules.default = {
+      imports = [(import ./nix/module.nix self) (import ./nix/hub.nix self)];
+    };
 
     devShells = forAllSystems (pkgs: {
       default = pkgs.mkShell {

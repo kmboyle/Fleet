@@ -1,0 +1,235 @@
+<script lang="ts">
+  import type { Fleet, FleetHost, Upgrade } from './api'
+  import { ago, duration } from './format'
+
+  let { fleet }: { fleet: Fleet } = $props()
+
+  const online = $derived(fleet.hosts.filter((h) => h.reachable).length)
+
+  type Status = { key: 'online' | 'stale' | 'never'; label: string }
+
+  function status(h: FleetHost): Status {
+    if (h.reachable) return { key: 'online', label: 'online' }
+    if (h.lastSeen) return { key: 'stale', label: `last seen ${ago(h.lastSeen)}` }
+    return { key: 'never', label: 'never reached' }
+  }
+
+  type UpgradeLine = { key: 'ok' | 'bad' | 'busy' | 'off'; text: string }
+
+  function upgradeLine(u?: Upgrade): UpgradeLine {
+    if (!u?.enabled) return { key: 'off', text: 'No unattended upgrades' }
+    const next = u.nextRun && u.nextRun * 1000 > Date.now() ? `; next ${ago(u.nextRun)}` : ''
+    const last = u.last
+    if (!last) return { key: 'off', text: `No upgrade has run yet${next}` }
+    const when = last.finished || last.started
+    switch (last.result) {
+      case 'success':
+        return { key: 'ok', text: `Upgraded ${when ? ago(when) : ''}${next}` }
+      case 'running':
+        return { key: 'busy', text: `Upgrading since ${last.started ? ago(last.started) : '?'}` }
+      case 'interrupted':
+        return { key: 'bad', text: `Upgrade interrupted ${when ? ago(when) : ''} (its boot ended first)${next}` }
+      default: {
+        const exit = last.exitStatus !== undefined ? `, exit ${last.exitStatus}` : ''
+        return { key: 'bad', text: `Upgrade failed ${when ? ago(when) : ''} (${last.result}${exit})${next}` }
+      }
+    }
+  }
+
+  // Hosts that upgrade themselves with --update-input run ahead of the
+  // lock they were built from. That's expected, not a problem.
+  const aheadOfLock = (h: FleetHost) => !!h.nixpkgs && !!h.locked && h.nixpkgs.date > h.locked.date
+</script>
+
+<header class="top">
+  <h1>Fleet</h1>
+  <div class="facts">
+    <span><b>{online}</b> of {fleet.hosts.length} online</span>
+    {#if fleet.newest}
+      <span>newest nixpkgs <b class="mono">{fleet.newest.rev}</b> ({fleet.newest.date}) on {fleet.newest.host}</span>
+    {/if}
+    {#if fleet.lock}
+      <span>config lock <b class="mono">{fleet.lock.rev}</b> ({fleet.lock.date})</span>
+    {/if}
+  </div>
+</header>
+
+<ul class="hosts">
+  {#each fleet.hosts as h (h.name)}
+    {@const s = status(h)}
+    {@const u = upgradeLine(h.upgrade)}
+    <li class="card host" class:faded={!h.reachable}>
+      <div class="head">
+        {#if h.hostname}
+          <a class="name mono" href="#/hosts/{encodeURIComponent(h.name)}">{h.name}</a>
+        {:else}
+          <span class="name mono">{h.name}</span>
+        {/if}
+        <span class="status {s.key}" title={h.error}><i></i>{s.label}</span>
+      </div>
+
+      {#if h.hostname}
+        <div class="facts small">
+          {#if h.nixosVersion}<span>NixOS <b>{h.nixosVersion}</b></span>{/if}
+          {#if h.kernel}<span>kernel <b>{h.kernel}</b></span>{/if}
+          {#if h.generation}
+            <span>gen <b>#{h.generation}</b>{#if h.generationCreated}, built {ago(h.generationCreated)}{/if}</span>
+          {:else}
+            <span>running an unsaved build</span>
+          {/if}
+          {#if h.uptimeSec}<span>up <b>{duration(h.uptimeSec)}</b></span>{/if}
+        </div>
+
+        <div class="badges">
+          {#if h.behind.includes('fleet')}
+            <span class="badge warn" title="Newer nixpkgs runs on {fleet.newest?.host}">behind the fleet</span>
+          {/if}
+          {#if h.behind.includes('lock')}
+            <span class="badge warn" title="The config lock has nixpkgs {fleet.lock?.rev}">behind the lock</span>
+          {/if}
+          {#if aheadOfLock(h)}
+            <span class="badge info" title="Built from a lock with {h.locked?.rev} ({h.locked?.date})">ahead of its lock</span>
+          {/if}
+          {#if h.rebootPending && h.kernelChanged}
+            <span class="badge warn">reboot for the new kernel</span>
+          {:else if h.rebootPending}
+            <span class="badge quiet" title="The running system isn't the one it booted; the kernel is the same">changed since boot</span>
+          {/if}
+        </div>
+
+        {#if h.nixpkgs}
+          <p class="line small">
+            nixpkgs <span class="mono">{h.nixpkgs.rev}</span> <span class="muted">({h.nixpkgs.date})</span>
+          </p>
+        {/if}
+        <p class="line small upgrade {u.key}">{u.text}</p>
+      {:else if h.error}
+        <p class="line small muted err">{h.error}</p>
+      {/if}
+    </li>
+  {/each}
+</ul>
+
+<style>
+  .top {
+    margin-bottom: 1.75rem;
+  }
+  h1 {
+    margin: 0 0 0.35rem;
+    font-size: clamp(1.6rem, 4vw, 2.2rem);
+    letter-spacing: -0.02em;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.1rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .facts b {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .small {
+    font-size: 0.85rem;
+  }
+  .hosts {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+    gap: 1rem;
+  }
+  .host {
+    display: grid;
+    gap: 0.6rem;
+    align-content: start;
+    padding: 1rem 1.1rem;
+  }
+  .host.faded {
+    background: var(--surface-2);
+    box-shadow: none;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .name {
+    font-size: 1.2rem;
+    font-weight: 650;
+    color: var(--text);
+    text-decoration: none;
+  }
+  a.name:hover {
+    color: var(--accent-text);
+    text-decoration: underline;
+  }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .status i {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .status.online i {
+    background: var(--fresh);
+  }
+  .status.stale i {
+    background: var(--aging);
+  }
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .badges:empty {
+    display: none;
+  }
+  .badge {
+    padding: 0.1rem 0.5rem;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 550;
+  }
+  .badge.warn {
+    background: var(--change-soft);
+    color: var(--change);
+  }
+  .badge.info {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+  .badge.quiet {
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .line {
+    margin: 0;
+  }
+  .upgrade.ok {
+    color: var(--add);
+  }
+  .upgrade.bad {
+    color: var(--remove);
+    font-weight: 550;
+  }
+  .upgrade.busy {
+    color: var(--change);
+  }
+  .upgrade.off {
+    color: var(--muted);
+  }
+  .err {
+    overflow-wrap: anywhere;
+  }
+</style>

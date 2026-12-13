@@ -10,8 +10,9 @@ boot), and how stale each flake input is.
 - [ ] v1, the fleet
   - [x] `services.fleet-agent` NixOS module, reachable over Tailscale only
   - [x] unattended-upgrade status (`/api/upgrade`), closure cache on disk
-  - [ ] hub: polls every agent, one page for the fleet, "behind" and
+  - [x] hub: polls every agent, one page for the fleet, "behind" and
         "failed upgrade" warnings
+  - [ ] deployed to every host
 - [ ] v2: interactive closure graph (Rust → WASM layout)
 
 ## Run it
@@ -39,13 +40,46 @@ services.fleet-agent = {
 };
 ```
 
+### The hub
+
+`fleet-hub` polls agents and serves the same UI as a fleet overview: one
+card per host (online or last seen, generation, nixpkgs, reboot pending,
+last unattended upgrade, behind), each opening that host's timeline.
+
+```bash
+nix run .#hub -- -host desktop=http://100.64.0.1:8087 \
+  -host fortress=http://100.64.0.2:8087 \
+  -flake-lock ~/nixos-config/flake.lock      # http://localhost:8088
+```
+
+```nix
+services.fleet-hub = {
+  enable = true;
+  hosts.fortress = "http://100.64.0.2:8087";
+  flakeLock = "${inputs.self}/flake.lock";
+  # address = "0.0.0.0"; firewallInterfaces = ["tailscale0"];
+  # networks = ["100.64.0.0/10"];  # the agents and the browsers
+};
+```
+
+A host is **behind** when its running nixpkgs is older than the newest
+running elsewhere in the fleet, or than the hub's `-flake-lock`. Hosts only
+report nixpkgs' short revision and its date (from `nixos-version`), so the
+comparison is by date. Hosts that upgrade themselves with `--update-input`
+run *ahead* of the lock they were built from; that's shown, not flagged.
+
 Developing the UI with hot reload:
 
 ```bash
 nix develop
 go run ./cmd/fleet-agent -flake-lock ~/nixos-config/flake.lock
 cd ui && npm install && npm run dev   # Vite proxies /api to the agent
+# or to a hub: FLEET_API=http://localhost:8088 npm run dev
 ```
+
+`internal/hub/testdata/fortress` is a stub agent (a failed upgrade, a
+reboot pending, nixpkgs ahead of its lock) that any static file server can
+play: `python3 -m http.server -d internal/hub/testdata/fortress 8099`.
 
 ## API
 
@@ -56,6 +90,9 @@ cd ui && npm install && npm run dev   # Vite proxies /api to the agent
 | `GET /api/diff?from=447&to=448` | added, removed and updated packages, size deltas, rebuild count; `from`/`to` take a generation number, `running` or `booted` |
 | `GET /api/inputs` | the flake's direct inputs with revisions and ages |
 | `GET /api/upgrade` | the last `system.autoUpgrade` run (from the journal, so it survives the reboot that often follows) and the next |
+
+The hub serves `GET /api/fleet` (the overview) and proxies
+`/api/hosts/{name}/api/...` to each agent.
 
 ## How diffs work
 
