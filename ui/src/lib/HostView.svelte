@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte'
   import { agent, type Diff, type Host, type Input } from './api'
   import DiffView from './DiffView.svelte'
-  import { duration } from './format'
+  import { age, days, duration } from './format'
   import Inputs from './Inputs.svelte'
   import Timeline, { type Selection } from './Timeline.svelte'
 
@@ -51,6 +51,25 @@
     return () => (stale = true)
   })
 
+  // The right column is two tabs, so a long package list doesn't bury the
+  // inputs. Both stay mounted so the diff's filter and tab survive a switch.
+  type Panel = 'changes' | 'inputs'
+  let panel = $state<Panel>('changes')
+  const panels: Panel[] = ['changes', 'inputs']
+  const changeCount = $derived(diff ? diff.updated.length + diff.added.length + diff.removed.length : undefined)
+  const staleInputs = $derived(
+    inputs.filter((i) => !i.follows && i.lastModified && age(days(i.lastModified)).key === 'stale').length,
+  )
+
+  // Arrow keys move between tabs, as a tablist should.
+  function tabKey(e: KeyboardEvent) {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    panel = panels[(panels.indexOf(panel) + step + panels.length) % panels.length]
+    document.getElementById(`tab-${panel}`)?.focus()
+  }
+
   const rebootNote = $derived.by(() => {
     if (!host?.booted.path || host.booted.path === host.running.path) return ''
     return host.booted.kernel === host.running.kernel
@@ -90,14 +109,50 @@
       </section>
 
       <div class="right">
-        {#if diffError}
-          <p class="error">{diffError}</p>
-        {:else if diff && selected}
-          <DiffView title={selected.title} {diff} />
-        {:else if selected}
-          <div class="card loading">Comparing closures…</div>
-        {/if}
-        <Inputs {inputs} runningVersion={host.running.nixosVersion} />
+        <div class="tabs" role="tablist" aria-label="Details" tabindex="-1" onkeydown={tabKey}>
+          <button
+            id="tab-changes"
+            role="tab"
+            aria-selected={panel === 'changes'}
+            aria-controls="panel-changes"
+            tabindex={panel === 'changes' ? 0 : -1}
+            class:active={panel === 'changes'}
+            onclick={() => (panel = 'changes')}
+          >
+            Changes {#if changeCount !== undefined}<span class="tally">{changeCount}</span>{/if}
+          </button>
+          <button
+            id="tab-inputs"
+            role="tab"
+            aria-selected={panel === 'inputs'}
+            aria-controls="panel-inputs"
+            tabindex={panel === 'inputs' ? 0 : -1}
+            class:active={panel === 'inputs'}
+            onclick={() => (panel = 'inputs')}
+          >
+            Flake inputs
+            {#if staleInputs}
+              <span class="tally stale" title="{staleInputs} locked over 180 days ago">{staleInputs} stale</span>
+            {:else if inputs.length}
+              <span class="tally">{inputs.length}</span>
+            {/if}
+          </button>
+        </div>
+
+        <div id="panel-changes" role="tabpanel" aria-labelledby="tab-changes" hidden={panel !== 'changes'}>
+          {#if diffError}
+            <p class="error">{diffError}</p>
+          {:else if diff && selected}
+            <DiffView title={selected.title} {diff} />
+          {:else if selected}
+            <div class="card loading">Comparing closures…</div>
+          {:else}
+            <p class="muted">Pick a generation to see what changed.</p>
+          {/if}
+        </div>
+        <div id="panel-inputs" role="tabpanel" aria-labelledby="tab-inputs" hidden={panel !== 'inputs'}>
+          <Inputs {inputs} runningVersion={host.running.nixosVersion} />
+        </div>
       </div>
     </div>
   {/if}
@@ -165,7 +220,42 @@
   }
   .right {
     display: grid;
-    gap: 1.5rem;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+  .tabs {
+    justify-self: start;
+    display: flex;
+    gap: 0.25rem;
+    padding: 0.2rem;
+    background: var(--surface-2);
+    border-radius: 10px;
+  }
+  .tabs button {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.8rem;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .tabs button.active {
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    font-weight: 600;
+  }
+  .tally {
+    color: var(--muted);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .tally.stale {
+    color: var(--stale);
+  }
+  [role='tabpanel'] {
     min-width: 0;
   }
   .loading {
