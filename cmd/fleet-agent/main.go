@@ -2,12 +2,21 @@
 // generations, what changed between them, and how old its flake inputs are.
 //
 //	fleet-agent [-addr localhost:8087] [-flake-lock path] [-cache-dir dir] [-ui dir]
+//	            [-actions file] [-rollback] [-operator name ...]
 //
 //	GET /api/host                 hostname, running and booted systems, generations
 //	GET /api/sizes                closure size of every generation, and of the booted system
 //	GET /api/diff?from=447&to=448 package changes; from/to: a number, running, or booted
 //	GET /api/inputs               the flake's direct inputs (needs -flake-lock)
 //	GET /api/upgrade              the last unattended upgrade and the next one
+//	GET /api/whoami               the caller's tailnet identity, and whether it's an operator
+//	GET /api/actions              the actions this host allows, and their units' state
+//	GET /api/log?unit=u&since=t   an action unit's journal, as server-sent events
+//
+// Operators only (-operator: a Tailscale login, machine name or tag):
+//
+//	POST /api/actions/{name}          start the action's unit
+//	POST /api/rollback/{generation}   switch to that generation (needs -rollback)
 package main
 
 import (
@@ -20,13 +29,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
+	"github.com/kmboyle/fleet/internal/action"
 	"github.com/kmboyle/fleet/internal/diff"
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/nixos"
 	"github.com/kmboyle/fleet/internal/store"
+	"github.com/kmboyle/fleet/internal/tailnet"
 	"github.com/kmboyle/fleet/internal/upgrade"
 )
 
@@ -37,19 +51,42 @@ func main() {
 	lock := flag.String("flake-lock", "", "the host's flake.lock, for input ages")
 	cache := flag.String("cache-dir", "", "keep closures here across restarts (empty: memory only)")
 	ui := flag.String("ui", "", "built UI to serve at / (empty: API only)")
+	actionsFile := flag.String("actions", "", "the actions this host allows, as JSON (from the NixOS module)")
+	rollback := flag.Bool("rollback", false, "allow switching generations through fleet-switch@")
+	socket := flag.String("tailscale-socket", tailnet.DefaultSocket, "tailscaled's socket, to tell who is calling")
+	var operators []string
+	flag.Func("operator", "a Tailscale login, machine name or tag that may run actions (repeatable)", func(s string) error {
+		operators = append(operators, s)
+		return nil
+	})
 	flag.Parse()
 
 	s := store.New(*cache)
 	if err := s.Prune("/nix/store"); err != nil {
 		log.Print(err)
 	}
-	a := &agent{store: s, flakeLock: *lock}
+	a := &agent{store: s, flakeLock: *lock, rollback: *rollback}
+	if *actionsFile != "" {
+		var err error
+		if a.actions, err = action.Load(*actionsFile); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if (len(a.actions) > 0 || a.rollback) && len(operators) == 0 {
+		log.Print("actions are off: no -operator")
+	}
+	ts := tailnet.New(*socket)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/host", a.host)
 	mux.HandleFunc("GET /api/sizes", a.sizes)
 	mux.HandleFunc("GET /api/diff", a.diff)
 	mux.HandleFunc("GET /api/inputs", a.inputs)
 	mux.HandleFunc("GET /api/upgrade", a.upgrade)
+	mux.HandleFunc("GET /api/whoami", ts.WhoAmI(operators))
+	mux.HandleFunc("GET /api/actions", a.listActions)
+	mux.HandleFunc("GET /api/log", a.log)
+	mux.Handle("POST /api/actions/{name}", ts.Guard(operators, http.HandlerFunc(a.runAction)))
+	mux.Handle("POST /api/rollback/{generation}", ts.Guard(operators, http.HandlerFunc(a.switchTo)))
 	if *ui != "" {
 		mux.Handle("/", http.FileServer(http.Dir(*ui)))
 	}
@@ -65,6 +102,8 @@ func main() {
 type agent struct {
 	store     *store.Store
 	flakeLock string
+	actions   map[string]action.Action
+	rollback  bool
 }
 
 func (a *agent) host(w http.ResponseWriter, r *http.Request) {
@@ -179,6 +218,122 @@ func (a *agent) upgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, s)
+}
+
+type actionInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Unit        string `json:"unit"`
+	action.State
+}
+
+func (a *agent) listActions(w http.ResponseWriter, r *http.Request) {
+	out := struct {
+		Actions  []actionInfo `json:"actions"`
+		Rollback bool         `json:"rollback"`
+	}{Actions: []actionInfo{}, Rollback: a.rollback}
+	for name, act := range a.actions {
+		st, err := action.Status(r.Context(), act.Unit)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		out.Actions = append(out.Actions, actionInfo{name, act.Description, act.Unit, st})
+	}
+	slices.SortFunc(out.Actions, func(x, y actionInfo) int { return strings.Compare(x.Name, y.Name) })
+	reply(w, out)
+}
+
+func (a *agent) runAction(w http.ResponseWriter, r *http.Request) {
+	act, ok := a.actions[r.PathValue("name")]
+	if !ok {
+		http.Error(w, "no such action", http.StatusNotFound)
+		return
+	}
+	a.start(w, r, act.Unit)
+}
+
+func (a *agent) switchTo(w http.ResponseWriter, r *http.Request) {
+	if !a.rollback {
+		http.Error(w, "rollback is off on this host", http.StatusNotFound)
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("generation"))
+	if err != nil {
+		http.Error(w, "bad generation", http.StatusBadRequest)
+		return
+	}
+	h, err := nixos.Read(nixos.Default)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if !slices.ContainsFunc(h.Generations, func(g nixos.Generation) bool { return g.Number == n }) {
+		http.Error(w, "no such generation", http.StatusNotFound)
+		return
+	}
+	a.start(w, r, action.SwitchUnit(n))
+}
+
+// start logs who asked (and, through a hub, on whose behalf: the hub's
+// word, logged and not trusted), then starts the unit.
+func (a *agent) start(w http.ResponseWriter, r *http.Request, unit string) {
+	who := tailnet.Caller(r.Context()).String()
+	if via := r.Header.Get("X-Fleet-Operator"); via != "" {
+		who += " for " + via
+	}
+	log.Printf("start %s: %s", unit, who)
+	started := time.Now().Unix()
+	if err := action.Start(r.Context(), unit); err != nil {
+		// Only operators get here, and systemd's reason is what they need.
+		log.Print(err)
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	json.NewEncoder(w).Encode(map[string]any{"unit": unit, "started": started})
+}
+
+// log streams the journal of a unit Fleet may start; other units' logs
+// stay private to the host.
+func (a *agent) log(w http.ResponseWriter, r *http.Request) {
+	unit := r.URL.Query().Get("unit")
+	if !a.known(unit) {
+		http.Error(w, "not an action's unit", http.StatusNotFound)
+		return
+	}
+	var since int64
+	if v := r.URL.Query().Get("since"); v != "" {
+		var err error
+		if since, err = strconv.ParseInt(v, 10, 64); err != nil {
+			http.Error(w, "bad since", http.StatusBadRequest)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	if err := action.Follow(r.Context(), w, http.NewResponseController(w).Flush, unit, since); err != nil {
+		log.Print(err)
+	}
+}
+
+func (a *agent) known(unit string) bool {
+	for _, act := range a.actions {
+		if act.Unit == unit {
+			return true
+		}
+	}
+	if !a.rollback {
+		return false
+	}
+	n, ok := strings.CutPrefix(unit, "fleet-switch@")
+	if !ok {
+		return false
+	}
+	n, ok = strings.CutSuffix(n, ".service")
+	g, err := strconv.Atoi(n)
+	return ok && err == nil && g > 0 && action.SwitchUnit(g) == unit
 }
 
 func reply(w http.ResponseWriter, v any) {

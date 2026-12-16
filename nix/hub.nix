@@ -71,6 +71,18 @@ in {
       '';
     };
 
+    operators = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      example = ["you@example.com" "laptop" "tag:admin"];
+      description = ''
+        Who may run actions on the agents through the hub, as tailscaled
+        reports them: Tailscale login names, machine names or tags. Each
+        agent must also list the hub in its
+        {option}`services.fleet-agent.operators`.
+      '';
+    };
+
     firewallInterfaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -101,7 +113,8 @@ in {
             cfg.interval
           ]
           ++ lib.concatLists (lib.mapAttrsToList (name: url: ["-host" "${name}=${url}"]) cfg.hosts)
-          ++ lib.optionals (cfg.flakeLock != null) ["-flake-lock" "${cfg.flakeLock}"]);
+          ++ lib.optionals (cfg.flakeLock != null) ["-flake-lock" "${cfg.flakeLock}"]
+          ++ lib.concatMap (o: ["-operator" o]) cfg.operators);
         DynamicUser = true;
         Restart = "on-failure";
 

@@ -1,11 +1,18 @@
 // Command fleet-hub polls Fleet agents and serves one page for the fleet.
 //
 //	fleet-hub -host name=url [-host name=url ...] [-addr localhost:8088]
-//	          [-flake-lock path] [-interval 1m] [-ui dir]
+//	          [-flake-lock path] [-interval 1m] [-ui dir] [-operator name ...]
 //
-//	GET /api/fleet               every host: reachable, generation, nixpkgs,
-//	                             reboot pending, last upgrade, behind
-//	GET /api/hosts/{name}/api/…  proxied to that host's agent
+//	GET  /api/fleet               every host: reachable, generation, nixpkgs,
+//	                              reboot pending, last upgrade, behind
+//	GET  /api/whoami              the caller's tailnet identity, and whether it's an operator
+//	GET  /api/hosts/{name}/api/…  proxied to that host's agent
+//	POST /api/hosts/{name}/api/…  proxied too, for operators only (-operator: a
+//	                              Tailscale login, machine name or tag)
+//
+// The agent sees the hub as the caller, so it has to list the hub (or its
+// owner) among its own operators. The hub names the operator it acted for
+// in X-Fleet-Operator, for the agent's log.
 package main
 
 import (
@@ -25,6 +32,7 @@ import (
 
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/hub"
+	"github.com/kmboyle/fleet/internal/tailnet"
 )
 
 type hostFlags []hub.Target
@@ -49,6 +57,12 @@ func main() {
 	lock := flag.String("flake-lock", "", "the configuration's flake.lock: hosts on an older nixpkgs are behind")
 	interval := flag.Duration("interval", time.Minute, "how often to poll the agents")
 	ui := flag.String("ui", "", "built UI to serve at / (empty: API only)")
+	socket := flag.String("tailscale-socket", tailnet.DefaultSocket, "tailscaled's socket, to tell who is calling")
+	var operators []string
+	flag.Func("operator", "a Tailscale login, machine name or tag that may run actions (repeatable)", func(s string) error {
+		operators = append(operators, s)
+		return nil
+	})
 	flag.Parse()
 	if len(targets) == 0 {
 		log.Fatal("no agents: pass -host name=url")
@@ -62,7 +76,9 @@ func main() {
 	}
 
 	h := hub.New(targets)
+	ts := tailnet.New(*socket)
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/whoami", ts.WhoAmI(operators))
 	mux.HandleFunc("GET /api/fleet", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, hub.Summarize(h.Targets, h.Snapshots(), readLock(*lock)))
 	})
@@ -72,8 +88,19 @@ func main() {
 			log.Fatalf("host %s: %v", t.Name, err)
 		}
 		prefix := "/api/hosts/" + t.Name
-		proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(u) }}
+		proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(u)
+			r.Out.Header.Del("X-Fleet-Operator")
+			if id := tailnet.Caller(r.In.Context()); id != nil {
+				r.Out.Header.Set("X-Fleet-Operator", id.String())
+			}
+			// The hub checked the browser's origin; to the agent, the
+			// request is the hub's own.
+			r.Out.Header.Del("Origin")
+			r.Out.Header.Del("Sec-Fetch-Site")
+		}}
 		mux.Handle("GET "+prefix+"/", http.StripPrefix(prefix, proxy))
+		mux.Handle("POST "+prefix+"/", ts.Guard(operators, http.StripPrefix(prefix, proxy)))
 	}
 	if *ui != "" {
 		mux.Handle("/", http.FileServer(http.Dir(*ui)))

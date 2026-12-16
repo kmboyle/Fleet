@@ -14,6 +14,10 @@ boot), and how stale each flake input is.
   - [x] hub: polls every agent, one page for the fleet, "behind" and
         "failed upgrade" warnings
   - [x] deployed: desktop, WSL and Raspberry Pi agents, hub on WSL
+- [ ] v2, actions: run declared units from the UI
+  - [x] module (`actions`, `rollback`, `operators`, a polkit rule), agent
+        and hub API, Tailscale identity check
+  - [ ] UI: buttons, confirmations, live log
 
 ## Run it
 
@@ -21,8 +25,9 @@ boot), and how stale each flake input is.
 nix run . -- -flake-lock ~/nixos-config/flake.lock   # http://localhost:8087
 ```
 
-Read-only: the agent reads `/nix/var/nix/profiles`, `/run/current-system`,
-`/run/booted-system` and runs `nix path-info`. It changes nothing.
+Read-only by default: the agent reads `/nix/var/nix/profiles`,
+`/run/current-system`, `/run/booted-system` and runs `nix path-info`. It
+changes nothing unless you declare [actions](#actions).
 
 On NixOS, as a service (closures are cached on disk across restarts):
 
@@ -91,8 +96,38 @@ play: `python3 -m http.server -d internal/hub/testdata/fortress 8099`.
 | `GET /api/inputs` | the flake's direct inputs with revisions and ages |
 | `GET /api/upgrade` | the last `system.autoUpgrade` run (from the journal, so it survives the reboot that often follows) and the next |
 
-The hub serves `GET /api/fleet` (the overview) and proxies
-`/api/hosts/{name}/api/...` to each agent.
+| `GET /api/whoami` | the caller's Tailscale identity, and whether it's an operator |
+| `GET /api/actions` | the host's actions and their units' state |
+| `GET /api/log?unit=…&since=…` | an action unit's journal, as server-sent events |
+| `POST /api/actions/{name}` | start the action's unit (operators only) |
+| `POST /api/rollback/{generation}` | switch to that generation (operators only, `rollback` on) |
+
+The hub serves `GET /api/fleet` (the overview) and `GET /api/whoami`, and
+proxies `/api/hosts/{name}/api/...` to each agent: `GET` to anyone, `POST`
+to its own operators only.
+
+## Actions
+
+A host can let Fleet start a few systemd units and nothing else:
+
+```nix
+services.fleet-agent = {
+  actions.upgrade = { unit = "nixos-upgrade.service"; description = "Run the unattended upgrade now"; };
+  actions.reboot.unit = "reboot.target";
+  rollback = true;                   # fleet-switch@<generation>
+  operators = ["you@example.com"];   # Tailscale logins, machine names or tags
+};
+services.fleet-hub.operators = ["you@example.com"];
+```
+
+The agent stays unprivileged. The module adds a polkit rule that lets the
+agent's user start exactly the declared units, and `fleet-switch@N`, a unit
+that does what `nixos-rebuild switch --rollback` does for any generation.
+Before starting anything, the agent and the hub each ask the local
+tailscaled who is calling and check that against their `operators`. Both
+also refuse cross-origin browser requests, so a page elsewhere can't post
+from an operator's tailnet address. The agent sees the hub as the caller,
+so list the hub's machine (or its owner) among the agent's operators.
 
 ## How diffs work
 
