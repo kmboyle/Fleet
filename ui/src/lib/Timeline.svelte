@@ -15,12 +15,15 @@
     selected,
     onselect,
     getDiff,
+    onswitch,
   }: {
     host: Host
     sizes: Record<string, number>
     selected: Selection | null
     onselect: (s: Selection) => void
     getDiff: (from: Selector, to: Selector) => Promise<Diff>
+    /** Offer switching to a generation (operators, with rollback on). */
+    onswitch?: (generation: number) => void
   } = $props()
 
   type Entry =
@@ -108,6 +111,9 @@
             {#if sizes[g.number] !== undefined}<span class="size">{bytes(sizes[g.number])}</span>{/if}
           </div>
         </button>
+        {#if onswitch && !g.running}
+          <button class="switch" onclick={() => onswitch(g.number)}>Switch to #{g.number}…</button>
+        {/if}
       </li>
     {:else}
       {@const sel = isSelected('booted', 'running')}
@@ -240,6 +246,32 @@
     gap: 0.4rem;
     margin-top: 0.35rem;
     font-size: 0.85rem;
+  }
+  /* Over the row's size, on the selected row and on hover or focus, so
+     showing it doesn't move the rows below. */
+  .switch {
+    position: absolute;
+    right: 0.6rem;
+    bottom: 0.45rem;
+    padding: 0.15rem 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.78rem;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+  }
+  li.selected .switch,
+  li:hover .switch,
+  .switch:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .switch:hover {
+    border-color: var(--remove);
+    color: var(--remove);
   }
   .size {
     margin-left: auto;

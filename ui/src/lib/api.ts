@@ -86,11 +86,52 @@ export type FleetHost = {
 
 export type Fleet = { hosts: FleetHost[]; newest: Nixpkgs | null; lock: Nixpkgs | null }
 
+// Actions (cmd/fleet-agent, internal/action, internal/tailnet).
+
+export type UnitState = {
+  /** systemd's: active, activating, inactive, failed, ... */
+  activeState: string
+  /** How the last run ended: success, exit-code, ... */
+  result?: string
+  /** When activeState last changed, unix seconds. */
+  changed?: number
+}
+
+export type Action = UnitState & { name: string; description: string; unit: string }
+
+export type Actions = { actions: Action[]; rollback: boolean }
+
+export type WhoAmI = {
+  identity: { node: string; login?: string; tags?: string[] } | null
+  operator: boolean
+}
+
+/** A start job systemd accepted. */
+export type Started = { unit: string; started: number }
+
+/** One journalctl JSON entry. MESSAGE is a byte array when it isn't UTF-8. */
+export type LogEntry = {
+  __CURSOR: string
+  __REALTIME_TIMESTAMP: string // microseconds
+  MESSAGE?: string | number[] | null
+  PRIORITY?: string
+}
+
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(path)
   if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`)
   return r.json()
 }
+
+async function post<T>(path: string): Promise<T> {
+  const r = await fetch(path, { method: 'POST' })
+  if (!r.ok) throw new Error((await r.text()).trim() || `${r.status} ${r.statusText}`)
+  return r.json()
+}
+
+/** Who the server serving this page thinks we are. Through a hub, that's
+ *  the hub's verdict: agents see the hub as the caller, not us. */
+export const whoami = () => get<WhoAmI>('/api/whoami')
 
 /** The hub's overview, or null when this page is served by an agent. */
 export async function getFleet(): Promise<Fleet | null> {
@@ -109,6 +150,11 @@ export function agent(base = '') {
     getHost: () => get<Host>(`${base}/api/host`),
     getSizes: () => get<Record<string, number>>(`${base}/api/sizes`),
     getInputs: () => get<Input[]>(`${base}/api/inputs`),
+    getActions: () => get<Actions>(`${base}/api/actions`),
+    getUnit: (unit: string) => get<UnitState>(`${base}/api/unit?unit=${encodeURIComponent(unit)}`),
+    runAction: (name: string) => post<Started>(`${base}/api/actions/${encodeURIComponent(name)}`),
+    rollback: (generation: number) => post<Started>(`${base}/api/rollback/${generation}`),
+    logURL: (unit: string, since: number) => `${base}/api/log?unit=${encodeURIComponent(unit)}&since=${since}`,
 
     /** Diffs are between immutable store paths, so cache them for the
      *  page's lifetime. */

@@ -11,6 +11,7 @@
 //	GET /api/upgrade              the last unattended upgrade and the next one
 //	GET /api/whoami               the caller's tailnet identity, and whether it's an operator
 //	GET /api/actions              the actions this host allows, and their units' state
+//	GET /api/unit?unit=u          an action unit's state (rollbacks' fleet-switch@ too)
 //	GET /api/log?unit=u&since=t   an action unit's journal, as server-sent events
 //
 // Operators only (-operator: a Tailscale login, machine name or tag):
@@ -84,6 +85,7 @@ func main() {
 	mux.HandleFunc("GET /api/upgrade", a.upgrade)
 	mux.HandleFunc("GET /api/whoami", ts.WhoAmI(operators))
 	mux.HandleFunc("GET /api/actions", a.listActions)
+	mux.HandleFunc("GET /api/unit", a.unit)
 	mux.HandleFunc("GET /api/log", a.log)
 	mux.Handle("POST /api/actions/{name}", ts.Guard(operators, http.HandlerFunc(a.runAction)))
 	mux.Handle("POST /api/rollback/{generation}", ts.Guard(operators, http.HandlerFunc(a.switchTo)))
@@ -293,6 +295,22 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request, unit string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]any{"unit": unit, "started": started})
+}
+
+// unit reports the state of a unit Fleet may start, for following a run
+// that has no action entry (a rollback's fleet-switch@).
+func (a *agent) unit(w http.ResponseWriter, r *http.Request) {
+	unit := r.URL.Query().Get("unit")
+	if !a.known(unit) {
+		http.Error(w, "not an action's unit", http.StatusNotFound)
+		return
+	}
+	st, err := action.Status(r.Context(), unit)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, st)
 }
 
 // log streams the journal of a unit Fleet may start; other units' logs

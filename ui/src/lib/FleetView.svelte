@@ -1,8 +1,46 @@
 <script lang="ts">
-  import type { Fleet, FleetHost, Upgrade } from './api'
+  import { agent, whoami, type Action, type Actions, type Fleet, type FleetHost, type Upgrade } from './api'
   import { ago, duration } from './format'
+  import RunDialog, { dangerous, type Job } from './RunDialog.svelte'
 
   let { fleet }: { fleet: Fleet } = $props()
+
+  // Operators (by the hub's word) get each host's actions on its card.
+  let operator = $state(false)
+  whoami()
+    .then((w) => (operator = w.operator))
+    .catch(() => {})
+
+  let actions = $state<Record<string, Actions>>({})
+  let job = $state.raw<Job | null>(null)
+  const api = (name: string) => agent(`/api/hosts/${encodeURIComponent(name)}`)
+
+  // Refreshed with the overview, so a running action shows on its card.
+  function loadActions(name: string) {
+    api(name)
+      .getActions()
+      .then((a) => (actions[name] = a))
+      .catch(() => {})
+  }
+  $effect(() => {
+    if (!operator) return
+    for (const h of fleet.hosts) if (h.reachable) loadActions(h.name)
+  })
+
+  function run(h: FleetHost, a: Action) {
+    const name = h.name
+    job = {
+      host: name,
+      title: `${a.name} on ${name}`,
+      description: a.description || `Start ${a.unit}.`,
+      danger: dangerous(a),
+      api: api(name),
+      start: () => api(name).runAction(a.name),
+      ondone: () => loadActions(name),
+    }
+  }
+
+  const busy = (a: Action) => a.activeState === 'activating' || a.activeState === 'deactivating'
 
   const online = $derived(fleet.hosts.filter((h) => h.reachable).length)
 
@@ -103,12 +141,31 @@
           </p>
         {/if}
         <p class="line small upgrade {u.key}">{u.text}</p>
+
+        {#if operator && actions[h.name]?.actions.length}
+          <div class="actions">
+            {#each actions[h.name].actions as a (a.name)}
+              <button
+                class:danger={dangerous(a)}
+                class:busy={busy(a)}
+                title="{a.description || a.unit}{a.result && a.result !== 'success' ? ` (last run: ${a.result})` : ''}"
+                onclick={() => run(h, a)}
+              >
+                {#if busy(a)}<i aria-hidden="true"></i>{/if}{a.name}
+              </button>
+            {/each}
+          </div>
+        {/if}
       {:else if h.error}
         <p class="line small muted err">{h.error}</p>
       {/if}
     </li>
   {/each}
 </ul>
+
+{#if job}
+  <RunDialog {job} onclose={() => (job = null)} />
+{/if}
 
 <style>
   .top {
@@ -231,5 +288,37 @@
   }
   .err {
     overflow-wrap: anywhere;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--border);
+  }
+  .actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-2);
+    font-size: 0.82rem;
+    font-weight: 550;
+    cursor: pointer;
+  }
+  .actions button:hover {
+    border-color: var(--accent);
+  }
+  .actions button.danger:hover {
+    border-color: var(--remove);
+    color: var(--remove);
+  }
+  .actions i {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background: var(--change);
   }
 </style>

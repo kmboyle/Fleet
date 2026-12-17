@@ -1,0 +1,416 @@
+<script lang="ts" module>
+  import type { Action, Diff, LogEntry, Started, UnitState, agent } from './api'
+
+  /** Something to start on a host: an action, or a switch to a generation. */
+  export type Job = {
+    /** The host's name, typed to confirm a dangerous job. */
+    host: string
+    title: string
+    description?: string
+    danger: boolean
+    /** For a rollback: what would change, running → that generation. */
+    diff?: Promise<Diff>
+    api: ReturnType<typeof agent>
+    start: () => Promise<Started>
+    ondone?: () => void
+  }
+
+  /** Units that take the host down (or away) when they start. */
+  export const dangerous = (a: Action) =>
+    /^(reboot|poweroff|halt|kexec|soft-reboot)\.target$/.test(a.unit) || /reboot|poweroff|shutdown/.test(a.name)
+</script>
+
+<script lang="ts">
+  import { onMount } from 'svelte'
+
+  let { job, onclose }: { job: Job; onclose: () => void } = $props()
+
+  type Phase = 'confirm' | 'starting' | 'running' | 'done' | 'failed'
+  let phase = $state<Phase>('confirm')
+  let typed = $state('')
+  let error = $state('')
+  let started = $state.raw<Started>()
+  let unit = $state.raw<UnitState>()
+  let unreachable = $state(false)
+  let streaming = $state(false)
+
+  type Line = { cursor: string; time: string; text: string; priority: number }
+  let lines = $state<Line[]>([])
+
+  let dialog: HTMLDialogElement
+  let logBox = $state<HTMLElement>()
+  onMount(() => dialog.showModal())
+
+  const canStart = $derived(phase === 'confirm' && (!job.danger || typed.trim() === job.host))
+
+  async function start(e: SubmitEvent) {
+    e.preventDefault()
+    if (!canStart) return
+    phase = 'starting'
+    error = ''
+    try {
+      started = await job.start()
+      phase = 'running'
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+      phase = 'confirm'
+    }
+  }
+
+  const decoder = new TextDecoder()
+  function message(m: LogEntry['MESSAGE']): string {
+    if (Array.isArray(m)) return decoder.decode(new Uint8Array(m))
+    return m ?? ''
+  }
+
+  // The journal since the start. EventSource reconnects by itself (an
+  // upgrade or a switch can restart the agent) and replays from `since`,
+  // so lines are deduplicated by cursor.
+  $effect(() => {
+    if (!started) return
+    const seen = new Set<string>()
+    const es = new EventSource(job.api.logURL(started.unit, started.started))
+    es.onopen = () => (streaming = true)
+    es.onerror = () => (streaming = false)
+    es.onmessage = (ev) => {
+      const e: LogEntry = JSON.parse(ev.data)
+      if (seen.has(e.__CURSOR)) return
+      seen.add(e.__CURSOR)
+      const stick = !!logBox && logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24
+      lines.push({
+        cursor: e.__CURSOR,
+        time: new Date(Number(e.__REALTIME_TIMESTAMP) / 1000).toLocaleTimeString(),
+        text: message(e.MESSAGE),
+        priority: Number(e.PRIORITY ?? 6),
+      })
+      if (stick) requestAnimationFrame(() => logBox?.scrollTo({ top: logBox.scrollHeight }))
+    }
+    return () => es.close()
+  })
+
+  // The unit's state says when the run ends; the log alone can't (where PID
+  // 1 logs to kmsg, systemd's own lines aren't under the unit). A state
+  // that changed before the start belongs to the previous run.
+  $effect(() => {
+    if (!started) return
+    const { unit: name, started: at } = started
+    const target = name.endsWith('.target')
+    let stop = false
+    async function poll() {
+      try {
+        const s = await job.api.getUnit(name)
+        unreachable = false
+        unit = s
+        const fresh = (s.changed ?? 0) >= at
+        if (fresh && target && s.activeState === 'active') phase = 'done'
+        else if (fresh && s.activeState === 'failed') phase = 'failed'
+        else if (fresh && s.activeState === 'inactive') phase = s.result === 'success' ? 'done' : 'failed'
+      } catch {
+        unreachable = true
+      }
+      if (phase === 'done' || phase === 'failed') job.ondone?.()
+      else if (!stop) setTimeout(poll, 2000)
+    }
+    poll()
+    return () => (stop = true)
+  })
+
+  const elapsed = $derived(started && unit?.changed ? Math.max(0, unit.changed - started.started) : 0)
+
+  const statusText = $derived.by(() => {
+    switch (phase) {
+      case 'running':
+        if (unreachable) return 'Running · the agent is unreachable, retrying…'
+        return `Running · ${unit?.activeState ?? 'queued'}`
+      case 'done':
+        return started?.unit.endsWith('.target') ? `${started.unit} reached` : `Finished in ${elapsed}s`
+      case 'failed':
+        return `Failed (${unit?.result ?? unit?.activeState})`
+      default:
+        return ''
+    }
+  })
+</script>
+
+<dialog bind:this={dialog} onclose={onclose} aria-labelledby="run-title">
+  <form method="dialog" class="top">
+    <h2 id="run-title">{job.title}</h2>
+    <button class="x" aria-label="Close">✕</button>
+  </form>
+
+  {#if phase === 'confirm' || phase === 'starting'}
+    <form class="confirm" onsubmit={start}>
+      {#if job.description}<p>{job.description}</p>{/if}
+
+      {#if job.diff}
+        {#await job.diff}
+          <p class="muted">Comparing with what's running…</p>
+        {:then d}
+          {@const changes = [
+            ...d.updated.map((c) => ({ ...c, kind: 'change', sign: '~' })),
+            ...d.added.map((c) => ({ ...c, kind: 'add', sign: '+' })),
+            ...d.removed.map((c) => ({ ...c, kind: 'remove', sign: '−' })),
+          ]}
+          <div class="diff">
+            <p class="tally">
+              <span class="add">+{d.added.length}</span>
+              <span class="remove">−{d.removed.length}</span>
+              <span class="change">~{d.updated.length}</span>
+              <span class="muted">{d.rebuilt} rebuilt</span>
+            </p>
+            {#if changes.length}
+              <ul>
+                {#each changes.slice(0, 12) as c (c.kind + c.pname)}
+                  <li>
+                    <span class={c.kind}>{c.sign}</span>
+                    <span class="mono">{c.pname}</span>
+                    <span class="muted mono">{c.from?.join(', ') ?? ''}{c.from && c.to ? ' → ' : ''}{c.to?.join(', ') ?? ''}</span>
+                  </li>
+                {/each}
+              </ul>
+              {#if changes.length > 12}<p class="muted small">and {changes.length - 12} more</p>{/if}
+            {/if}
+          </div>
+        {:catch e}
+          <p class="error">Couldn't compare: {e}</p>
+        {/await}
+      {/if}
+
+      {#if job.danger}
+        <label>
+          <span>Type <b class="mono">{job.host}</b> to confirm</span>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input class="mono" bind:value={typed} autocomplete="off" spellcheck="false" autofocus />
+        </label>
+      {/if}
+
+      {#if error}<p class="error">{error}</p>{/if}
+
+      <div class="buttons">
+        <button type="button" onclick={() => dialog.close()}>Cancel</button>
+        <button type="submit" class="go" class:danger={job.danger} disabled={!canStart}>
+          {phase === 'starting' ? 'Starting…' : 'Start'}
+        </button>
+      </div>
+    </form>
+  {:else}
+    <p class="status {phase}">
+      <i aria-hidden="true"></i>
+      {statusText}
+      <span class="muted mono unit">{started?.unit}</span>
+    </p>
+    <div class="log" bind:this={logBox} role="log" aria-live="polite">
+      {#each lines as l (l.cursor)}
+        <div class="line" class:err={l.priority <= 3} class:warn={l.priority === 4}>
+          <span class="time">{l.time}</span><span class="text">{l.text}</span>
+        </div>
+      {:else}
+        <p class="muted">{streaming ? 'Waiting for output…' : 'Connecting to the log…'}</p>
+      {/each}
+    </div>
+    <p class="muted small">
+      {phase === 'running' ? 'Closing this leaves it running on the host.' : ''}
+    </p>
+  {/if}
+</dialog>
+
+<style>
+  dialog {
+    width: min(46rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.1rem 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) + 2px);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+  }
+  dialog::backdrop {
+    background: rgb(10 14 22 / 0.45);
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  h2 {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .x {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 1rem;
+  }
+  .confirm {
+    display: grid;
+    gap: 0.85rem;
+  }
+  .confirm p {
+    margin: 0;
+  }
+  label {
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.9rem;
+  }
+  input {
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 0.95rem;
+  }
+  .buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+  .buttons button {
+    padding: 0.4rem 0.95rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-2);
+    cursor: pointer;
+  }
+  .buttons .go {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--surface);
+    font-weight: 600;
+  }
+  .buttons .go.danger {
+    border-color: var(--remove);
+    background: var(--remove);
+  }
+  .buttons .go:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .diff {
+    padding: 0.6rem 0.8rem;
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    font-size: 0.85rem;
+  }
+  .diff ul {
+    list-style: none;
+    margin: 0.4rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.15rem;
+  }
+  .diff li {
+    display: flex;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+  .diff li .muted {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tally {
+    display: flex;
+    gap: 0.6rem;
+    font-weight: 600;
+  }
+  .add {
+    color: var(--add);
+  }
+  .remove {
+    color: var(--remove);
+  }
+  .change {
+    color: var(--change);
+  }
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 0.6rem;
+    font-weight: 600;
+  }
+  .status i {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 50%;
+    background: var(--change);
+  }
+  .status.running i {
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  .status.done i {
+    background: var(--add);
+  }
+  .status.failed {
+    color: var(--remove);
+  }
+  .status.failed i {
+    background: var(--remove);
+  }
+  .unit {
+    font-weight: 400;
+    font-size: 0.8rem;
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.3;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .status.running i {
+      animation: none;
+    }
+  }
+  .log {
+    height: min(26rem, 55vh);
+    overflow: auto;
+    padding: 0.6rem 0.75rem;
+    border-radius: var(--radius);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    line-height: 1.45;
+  }
+  .log p {
+    margin: 0;
+  }
+  .line {
+    display: flex;
+    gap: 0.75rem;
+  }
+  .time {
+    flex: none;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .line.err .text {
+    color: var(--remove);
+  }
+  .line.warn .text {
+    color: var(--change);
+  }
+  .small {
+    margin: 0.5rem 0 0;
+    font-size: 0.8rem;
+  }
+  .small:empty {
+    display: none;
+  }
+  .error {
+    color: var(--remove);
+    overflow-wrap: anywhere;
+  }
+</style>

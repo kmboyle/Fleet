@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { agent, type Diff, type Host, type Input } from './api'
+  import { agent, whoami, type Action, type Actions, type Diff, type Host, type Input } from './api'
   import DiffView from './DiffView.svelte'
   import { age, days, duration } from './format'
   import Inputs from './Inputs.svelte'
+  import RunDialog, { dangerous, type Job } from './RunDialog.svelte'
   import Timeline, { type Selection } from './Timeline.svelte'
 
   // base: where the agent's API is; nav: a way back to the fleet, through
@@ -11,7 +12,8 @@
   let { base = '', nav }: { base?: string; nav?: Snippet } = $props()
   // The parent remounts this view (a #key block) when base changes.
   // svelte-ignore state_referenced_locally
-  const { getDiff, getHost, getInputs, getSizes } = agent(base)
+  const api = agent(base)
+  const { getDiff, getHost, getInputs, getSizes } = api
 
   let host = $state.raw<Host>()
   let sizes = $state<Record<string, number>>({})
@@ -21,6 +23,12 @@
   let selected = $state<Selection | null>(null)
   let diff = $state.raw<Diff>()
   let diffError = $state('')
+
+  function loadHost() {
+    return getHost()
+      .then((h) => (host = h))
+      .catch((e) => (error = String(e)))
+  }
 
   getHost()
     .then((h) => {
@@ -39,6 +47,53 @@
   // Sizes need a closure walk per generation: slow once, then cached.
   getSizes().then((s) => (sizes = s)).catch(() => {})
   getInputs().then((i) => (inputs = i)).catch(() => {})
+
+  // Actions, for operators of whatever serves this page (the hub, or this
+  // agent alone).
+  let operator = $state(false)
+  let actions = $state.raw<Actions>()
+  let job = $state.raw<Job | null>(null)
+  whoami()
+    .then((w) => {
+      operator = w.operator
+      if (operator) loadActions()
+    })
+    .catch(() => {})
+  const loadActions = () =>
+    api
+      .getActions()
+      .then((a) => (actions = a))
+      .catch(() => {})
+
+  function run(a: Action) {
+    job = {
+      host: host!.hostname,
+      title: `${a.name} on ${host!.hostname}`,
+      description: a.description || `Start ${a.unit}.`,
+      danger: dangerous(a),
+      api,
+      start: () => api.runAction(a.name),
+      ondone: () => {
+        loadActions()
+        loadHost()
+      },
+    }
+  }
+
+  // A rollback is a switch to any kept generation; show what it changes
+  // against what's running before asking.
+  function switchTo(n: number) {
+    job = {
+      host: host!.hostname,
+      title: `Switch ${host!.hostname} to #${n}`,
+      description: `Make generation #${n} the running system and the default boot entry, like nixos-rebuild switch --rollback.`,
+      danger: true,
+      diff: getDiff('running', String(n)),
+      api,
+      start: () => api.rollback(n),
+      ondone: loadHost,
+    }
+  }
 
   $effect(() => {
     if (!selected) return
@@ -94,6 +149,15 @@
           <span>up <b>{duration(host.uptimeSec)}</b></span>
           <span><b>{host.generations.length}</b> generations kept</span>
         </div>
+        {#if actions?.actions.length}
+          <div class="actions">
+            {#each actions.actions as a (a.name)}
+              <button class:danger={dangerous(a)} title={a.description || a.unit} onclick={() => run(a)}>
+                {a.name}
+              </button>
+            {/each}
+          </div>
+        {/if}
       </div>
       {#if rebootNote}
         <p class="callout">
@@ -105,7 +169,14 @@
     <div class="grid">
       <section aria-label="Generations">
         <h2 class="section">Timeline</h2>
-        <Timeline {host} {sizes} {selected} {getDiff} onselect={(s) => (selected = s)} />
+        <Timeline
+          {host}
+          {sizes}
+          {selected}
+          {getDiff}
+          onselect={(s) => (selected = s)}
+          onswitch={operator && actions?.rollback ? switchTo : undefined}
+        />
       </section>
 
       <div class="right">
@@ -158,6 +229,10 @@
   {/if}
 </main>
 
+{#if job}
+  <RunDialog {job} onclose={() => (job = null)} />
+{/if}
+
 <style>
   main {
     max-width: 1300px;
@@ -188,6 +263,29 @@
   .facts b {
     color: var(--text);
     font-weight: 600;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.75rem;
+  }
+  .actions button {
+    padding: 0.3rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    font-size: 0.85rem;
+    font-weight: 550;
+    cursor: pointer;
+  }
+  .actions button:hover {
+    border-color: var(--accent);
+  }
+  .actions button.danger:hover {
+    border-color: var(--remove);
+    color: var(--remove);
   }
   .callout {
     margin: 0;

@@ -62,10 +62,14 @@ type State struct {
 	ActiveState string `json:"activeState"`
 	// Result is how the last run ended: success, exit-code, ...
 	Result string `json:"result,omitempty"`
+	// Changed is when ActiveState last changed, in unix seconds, so a
+	// caller can tell a run it started from the one before.
+	Changed int64 `json:"changed,omitempty"`
 }
 
 func Status(ctx context.Context, unit string) (State, error) {
-	out, err := exec.CommandContext(ctx, "systemctl", "show", unit, "--property=ActiveState,Result").Output()
+	out, err := exec.CommandContext(ctx, "systemctl", "show", unit, "--timestamp=unix",
+		"--property=ActiveState,Result,StateChangeTimestamp").Output()
 	if err != nil {
 		return State{}, fmt.Errorf("systemctl show %s: %w", unit, err)
 	}
@@ -77,6 +81,9 @@ func Status(ctx context.Context, unit string) (State, error) {
 			s.ActiveState = v
 		case "Result":
 			s.Result = v
+		case "StateChangeTimestamp":
+			// "@1734400000"; empty for a unit that never ran.
+			s.Changed, _ = strconv.ParseInt(strings.TrimPrefix(v, "@"), 10, 64)
 		}
 	}
 	return s, nil

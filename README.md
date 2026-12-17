@@ -95,9 +95,9 @@ play: `python3 -m http.server -d internal/hub/testdata/fortress 8099`.
 | `GET /api/diff?from=447&to=448` | added, removed and updated packages, size deltas, rebuild count; `from`/`to` take a generation number, `running` or `booted` |
 | `GET /api/inputs` | the flake's direct inputs with revisions and ages |
 | `GET /api/upgrade` | the last `system.autoUpgrade` run (from the journal, so it survives the reboot that often follows) and the next |
-
 | `GET /api/whoami` | the caller's Tailscale identity, and whether it's an operator |
 | `GET /api/actions` | the host's actions and their units' state |
+| `GET /api/unit?unit=…` | an action unit's state: `activeState`, `result`, `changed` (rollbacks' `fleet-switch@` too) |
 | `GET /api/log?unit=…&since=…` | an action unit's journal, as server-sent events |
 | `POST /api/actions/{name}` | start the action's unit (operators only) |
 | `POST /api/rollback/{generation}` | switch to that generation (operators only, `rollback` on) |
