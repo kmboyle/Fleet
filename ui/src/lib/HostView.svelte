@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { agent, whoami, type Action, type Actions, type Diff, type Host, type Input } from './api'
+  import { agent, whoami, type Action, type Actions, type Build, type Diff, type Host, type Input } from './api'
   import DiffView from './DiffView.svelte'
-  import { age, days, duration } from './format'
+  import { age, ago, date, days, duration } from './format'
   import Inputs from './Inputs.svelte'
   import RunDialog, { dangerous, type Job } from './RunDialog.svelte'
   import Timeline, { type Selection } from './Timeline.svelte'
@@ -62,8 +62,59 @@
   const loadActions = () =>
     api
       .getActions()
-      .then((a) => (actions = a))
+      .then((a) => {
+        actions = a
+        if (a.deploy) loadBuilds()
+      })
       .catch(() => {})
+
+  // Deploys: the host builds its configuration at a revision, the dialog
+  // shows what switching to that build changes, then switches to exactly it.
+  let builds = $state.raw<Build[]>([])
+  const loadBuilds = () =>
+    api
+      .getBuilds()
+      .then((b) => (builds = b))
+      .catch(() => builds)
+  const latest = $derived(builds[0])
+  const short = (rev: string) => rev.slice(0, 7)
+
+  function buildHead() {
+    job = {
+      host: host!.hostname,
+      title: `Build ${host!.hostname}'s latest configuration`,
+      description:
+        "Fetch the configuration's head and build this host's system there, on the host. Nothing changes until you deploy it.",
+      danger: false,
+      api,
+      start: () => api.build('head'),
+      ondone: loadBuilds,
+      then: {
+        label: 'Review deploy',
+        open: async () => {
+          const b = await loadBuilds()
+          job = b[0] ? deployJob(b[0]) : null
+        },
+      },
+    }
+  }
+
+  function deployJob(b: Build) {
+    return {
+      host: host!.hostname,
+      title: `Deploy ${short(b.rev)} to ${host!.hostname}`,
+      description: `Switch to the build of ${short(b.rev)}${b.lastModified ? ` (committed ${date(b.lastModified)})` : ''}, like nixos-rebuild switch: it becomes the running system and the default boot entry.`,
+      danger: true,
+      diff: getDiff('running', `build:${b.rev}`),
+      activation: b.activation,
+      api,
+      start: () => api.deploy(b.rev),
+      ondone: () => {
+        loadHost()
+        loadBuilds()
+      },
+    } satisfies Job
+  }
 
   function run(a: Action) {
     job = {
@@ -149,16 +200,38 @@
           <span>up <b>{duration(host.uptimeSec)}</b></span>
           <span><b>{host.generations.length}</b> generations kept</span>
         </div>
-        {#if actions?.actions.length}
+        {#if actions?.actions.length || actions?.deploy}
           <div class="actions">
             {#each actions.actions as a (a.name)}
               <button class:danger={dangerous(a)} title={a.description || a.unit} onclick={() => run(a)}>
                 {a.name}
               </button>
             {/each}
+            {#if actions.deploy}
+              <button title="Build the configuration's latest revision on this host" onclick={buildHead}>
+                build latest
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
+      {#if latest && latest.path !== host.running.path}
+        {@const restarts = (latest.activation.units.restart?.length ?? 0) + (latest.activation.units.stop?.length ?? 0)}
+        <div class="callout deploy">
+          <p>
+            Built <b class="mono">{short(latest.rev)}</b>
+            {#if latest.lastModified}<span class="muted">· committed {date(latest.lastModified)}</span>{/if}
+            <span class="muted">· {ago(latest.built)}</span>
+          </p>
+          <p class="muted small">
+            {restarts ? `Restarts or stops ${restarts} unit${restarts === 1 ? '' : 's'}.` : 'No unit restarts.'}
+            {latest.kernel && latest.kernel !== host.running.kernel ? `New kernel ${latest.kernel}: needs a reboot.` : ''}
+          </p>
+          <button onclick={() => (job = deployJob(latest))}>Review &amp; deploy</button>
+        </div>
+      {:else if latest}
+        <p class="note muted">Running the latest build, <span class="mono">{short(latest.rev)}</span>.</p>
+      {/if}
       {#if rebootNote}
         <p class="callout">
           Running a newer system than it booted. {rebootNote}
@@ -230,7 +303,10 @@
 </main>
 
 {#if job}
-  <RunDialog {job} onclose={() => (job = null)} />
+  <!-- A new job (build → deploy) starts a fresh dialog. -->
+  {#key job}
+    <RunDialog {job} onclose={() => (job = null)} />
+  {/key}
 {/if}
 
 <style>
@@ -296,6 +372,34 @@
     color: var(--text);
     font-size: 0.9rem;
     border-left: 3px solid var(--change);
+  }
+  .callout.deploy {
+    display: grid;
+    gap: 0.3rem;
+    background: var(--surface-2);
+    border-left-color: var(--accent);
+  }
+  .callout.deploy p {
+    margin: 0;
+  }
+  .callout.deploy .small {
+    font-size: 0.82rem;
+  }
+  .callout.deploy button {
+    justify-self: start;
+    margin-top: 0.25rem;
+    padding: 0.3rem 0.85rem;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--surface);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .note {
+    margin: 0;
+    font-size: 0.85rem;
   }
   .grid {
     display: grid;

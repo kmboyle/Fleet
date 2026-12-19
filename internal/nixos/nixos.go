@@ -68,11 +68,11 @@ func Read(p Paths) (*Host, error) {
 	if h.Hostname, err = os.Hostname(); err != nil {
 		return nil, err
 	}
-	if h.Running, err = readSystem(p.Running); err != nil {
+	if h.Running, err = ReadSystem(p.Running); err != nil {
 		return nil, err
 	}
 	// A container or a chroot may have no booted system.
-	h.Booted, _ = readSystem(p.Booted)
+	h.Booted, _ = ReadSystem(p.Booted)
 	h.UptimeSec = readUptime(p.Uptime)
 
 	current, _ := filepath.EvalSymlinks(filepath.Join(p.Profiles, "system"))
@@ -86,7 +86,7 @@ func Read(p Paths) (*Host, error) {
 			continue
 		}
 		link := filepath.Join(p.Profiles, e.Name())
-		sys, err := readSystem(link)
+		sys, err := ReadSystem(link)
 		if err != nil {
 			continue // a dangling link: its system was collected
 		}
@@ -112,9 +112,9 @@ func Read(p Paths) (*Host, error) {
 	return h, nil
 }
 
-// readSystem resolves a link like /run/current-system to its store path
+// ReadSystem resolves a link like /run/current-system to its store path
 // and reads what the system says about itself.
-func readSystem(link string) (System, error) {
+func ReadSystem(link string) (System, error) {
 	path, err := filepath.EvalSymlinks(link)
 	if err != nil {
 		return System{}, err

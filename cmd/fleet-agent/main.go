@@ -2,28 +2,33 @@
 // generations, what changed between them, and how old its flake inputs are.
 //
 //	fleet-agent [-addr localhost:8087] [-flake-lock path] [-cache-dir dir] [-ui dir]
-//	            [-actions file] [-rollback] [-operator name ...]
+//	            [-actions file] [-rollback] [-deploy-dir dir] [-operator name ...]
 //
 //	GET /api/host                 hostname, running and booted systems, generations
 //	GET /api/sizes                closure size of every generation, and of the booted system
-//	GET /api/diff?from=447&to=448 package changes; from/to: a number, running, or booted
+//	GET /api/diff?from=447&to=448 package changes; from/to: a number, running, booted,
+//	                              or build:<rev>
 //	GET /api/inputs               the flake's direct inputs (needs -flake-lock)
 //	GET /api/upgrade              the last unattended upgrade and the next one
 //	GET /api/whoami               the caller's tailnet identity, and whether it's an operator
 //	GET /api/actions              the actions this host allows, and their units' state
-//	GET /api/unit?unit=u          an action unit's state (rollbacks' fleet-switch@ too)
+//	GET /api/unit?unit=u          an action unit's state (rollbacks' and deploys' too)
+//	GET /api/builds               systems built from the configuration's revisions (needs -deploy-dir)
 //	GET /api/log?unit=u&since=t   an action unit's journal, as server-sent events
 //
 // Operators only (-operator: a Tailscale login, machine name or tag):
 //
 //	POST /api/actions/{name}          start the action's unit
 //	POST /api/rollback/{generation}   switch to that generation (needs -rollback)
+//	POST /api/build/{ref}             build the configuration at a revision, or "head" (needs -deploy-dir)
+//	POST /api/deploy/{rev}            switch to that revision's build (needs -deploy-dir)
 package main
 
 import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -37,6 +42,7 @@ import (
 	"time"
 
 	"github.com/kmboyle/fleet/internal/action"
+	"github.com/kmboyle/fleet/internal/deploy"
 	"github.com/kmboyle/fleet/internal/diff"
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/nixos"
@@ -54,6 +60,7 @@ func main() {
 	ui := flag.String("ui", "", "built UI to serve at / (empty: API only)")
 	actionsFile := flag.String("actions", "", "the actions this host allows, as JSON (from the NixOS module)")
 	rollback := flag.Bool("rollback", false, "allow switching generations through fleet-switch@")
+	deployDir := flag.String("deploy-dir", "", "where fleet-build@ leaves its builds; allows building and deploying them (empty: off)")
 	socket := flag.String("tailscale-socket", tailnet.DefaultSocket, "tailscaled's socket, to tell who is calling")
 	var operators []string
 	flag.Func("operator", "a Tailscale login, machine name or tag that may run actions (repeatable)", func(s string) error {
@@ -66,14 +73,14 @@ func main() {
 	if err := s.Prune("/nix/store"); err != nil {
 		log.Print(err)
 	}
-	a := &agent{store: s, flakeLock: *lock, rollback: *rollback}
+	a := &agent{store: s, flakeLock: *lock, rollback: *rollback, deployDir: *deployDir}
 	if *actionsFile != "" {
 		var err error
 		if a.actions, err = action.Load(*actionsFile); err != nil {
 			log.Fatal(err)
 		}
 	}
-	if (len(a.actions) > 0 || a.rollback) && len(operators) == 0 {
+	if (len(a.actions) > 0 || a.rollback || a.deployDir != "") && len(operators) == 0 {
 		log.Print("actions are off: no -operator")
 	}
 	ts := tailnet.New(*socket)
@@ -87,8 +94,11 @@ func main() {
 	mux.HandleFunc("GET /api/actions", a.listActions)
 	mux.HandleFunc("GET /api/unit", a.unit)
 	mux.HandleFunc("GET /api/log", a.log)
+	mux.HandleFunc("GET /api/builds", a.builds)
 	mux.Handle("POST /api/actions/{name}", ts.Guard(operators, http.HandlerFunc(a.runAction)))
 	mux.Handle("POST /api/rollback/{generation}", ts.Guard(operators, http.HandlerFunc(a.switchTo)))
+	mux.Handle("POST /api/build/{ref}", ts.Guard(operators, http.HandlerFunc(a.build)))
+	mux.Handle("POST /api/deploy/{rev}", ts.Guard(operators, http.HandlerFunc(a.deploy)))
 	if *ui != "" {
 		mux.Handle("/", http.FileServer(http.Dir(*ui)))
 	}
@@ -106,6 +116,7 @@ type agent struct {
 	flakeLock string
 	actions   map[string]action.Action
 	rollback  bool
+	deployDir string
 }
 
 func (a *agent) host(w http.ResponseWriter, r *http.Request) {
@@ -167,12 +178,12 @@ func (a *agent) diff(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	from, err := h.Resolve(r.URL.Query().Get("from"))
+	from, err := a.resolve(h, r.URL.Query().Get("from"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	to, err := h.Resolve(r.URL.Query().Get("to"))
+	to, err := a.resolve(h, r.URL.Query().Get("to"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -188,6 +199,22 @@ func (a *agent) diff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, diff.Compute(a1, a2))
+}
+
+// resolve is Host.Resolve, plus "build:<rev>" for a deploy's build.
+func (a *agent) resolve(h *nixos.Host, sel string) (string, error) {
+	rev, ok := strings.CutPrefix(sel, "build:")
+	if !ok {
+		return h.Resolve(sel)
+	}
+	if a.deployDir == "" {
+		return "", errors.New("deploys are off on this host")
+	}
+	b, err := deploy.Get(a.deployDir, rev)
+	if err != nil {
+		return "", fmt.Errorf("no build of %q", rev)
+	}
+	return b.Path, nil
 }
 
 func (a *agent) inputs(w http.ResponseWriter, r *http.Request) {
@@ -233,7 +260,8 @@ func (a *agent) listActions(w http.ResponseWriter, r *http.Request) {
 	out := struct {
 		Actions  []actionInfo `json:"actions"`
 		Rollback bool         `json:"rollback"`
-	}{Actions: []actionInfo{}, Rollback: a.rollback}
+		Deploy   bool         `json:"deploy"`
+	}{Actions: []actionInfo{}, Rollback: a.rollback, Deploy: a.deployDir != ""}
 	for name, act := range a.actions {
 		st, err := action.Status(r.Context(), act.Unit)
 		if err != nil {
@@ -275,6 +303,49 @@ func (a *agent) switchTo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.start(w, r, action.SwitchUnit(n))
+}
+
+func (a *agent) builds(w http.ResponseWriter, r *http.Request) {
+	if a.deployDir == "" {
+		reply(w, []deploy.Build{})
+		return
+	}
+	b, err := deploy.List(a.deployDir)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, b)
+}
+
+func (a *agent) build(w http.ResponseWriter, r *http.Request) {
+	if a.deployDir == "" {
+		http.Error(w, "deploys are off on this host", http.StatusNotFound)
+		return
+	}
+	ref := r.PathValue("ref")
+	if ref != "head" && !deploy.ValidRev(ref) {
+		http.Error(w, "ref must be head or a full git revision", http.StatusBadRequest)
+		return
+	}
+	a.start(w, r, deploy.BuildUnit(ref))
+}
+
+func (a *agent) deploy(w http.ResponseWriter, r *http.Request) {
+	if a.deployDir == "" {
+		http.Error(w, "deploys are off on this host", http.StatusNotFound)
+		return
+	}
+	rev := r.PathValue("rev")
+	if !deploy.ValidRev(rev) {
+		http.Error(w, "bad revision", http.StatusBadRequest)
+		return
+	}
+	if _, err := deploy.Get(a.deployDir, rev); err != nil {
+		http.Error(w, "no build of that revision", http.StatusNotFound)
+		return
+	}
+	a.start(w, r, deploy.DeployUnit(rev))
 }
 
 // start logs who asked (and, through a hub, on whose behalf: the hub's
@@ -341,6 +412,9 @@ func (a *agent) known(unit string) bool {
 		if act.Unit == unit {
 			return true
 		}
+	}
+	if a.deployDir != "" && deploy.Unit(unit) {
+		return true
 	}
 	if !a.rollback {
 		return false

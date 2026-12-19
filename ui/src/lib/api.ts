@@ -47,7 +47,7 @@ export type Input = {
   follows?: string
 }
 
-/** A generation number, "running", or "booted". */
+/** A generation number, "running", "booted", or "build:<rev>". */
 export type Selector = string
 
 // The hub's /api/fleet (cmd/fleet-hub, internal/hub).
@@ -99,7 +99,23 @@ export type UnitState = {
 
 export type Action = UnitState & { name: string; description: string; unit: string }
 
-export type Actions = { actions: Action[]; rollback: boolean }
+export type Actions = { actions: Action[]; rollback: boolean; deploy: boolean }
+
+/** What switching to a build would do to units, by verb ("stop",
+ *  "restart", "reload", "start", "NOT stop"), from dry-activate. */
+export type Activation = { units: Record<string, string[]>; text: string }
+
+/** The configuration built at a git revision, ready to deploy
+ *  (internal/deploy). */
+export type Build = System & {
+  rev: string
+  /** The commit's time, unix seconds. */
+  lastModified?: number
+  url?: string
+  /** When the build finished, unix seconds. */
+  built: number
+  activation: Activation
+}
 
 export type WhoAmI = {
   identity: { node: string; login?: string; tags?: string[] } | null
@@ -154,12 +170,18 @@ export function agent(base = '') {
     getUnit: (unit: string) => get<UnitState>(`${base}/api/unit?unit=${encodeURIComponent(unit)}`),
     runAction: (name: string) => post<Started>(`${base}/api/actions/${encodeURIComponent(name)}`),
     rollback: (generation: number) => post<Started>(`${base}/api/rollback/${generation}`),
+    getBuilds: () => get<Build[]>(`${base}/api/builds`),
+    /** Build the configuration at a full revision, or "head". */
+    build: (ref: string) => post<Started>(`${base}/api/build/${ref}`),
+    deploy: (rev: string) => post<Started>(`${base}/api/deploy/${rev}`),
     logURL: (unit: string, since: number) => `${base}/api/log?unit=${encodeURIComponent(unit)}&since=${since}`,
 
     /** Diffs are between immutable store paths, so cache them for the
-     *  page's lifetime. */
+     *  page's lifetime. A revision built again can land on another path
+     *  (its flags may override inputs), so builds aren't cached. */
     getDiff(from: Selector, to: Selector): Promise<Diff> {
       const key = `${base}:${from}→${to}`
+      if (key.includes('build:')) diffs.delete(key)
       let d = diffs.get(key)
       if (!d) {
         d = get<Diff>(`${base}/api/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)

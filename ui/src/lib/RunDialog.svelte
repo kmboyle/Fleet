@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { Action, Diff, LogEntry, Started, UnitState, agent } from './api'
+  import type { Action, Activation, Diff, LogEntry, Started, UnitState, agent } from './api'
 
   /** Something to start on a host: an action, or a switch to a generation. */
   export type Job = {
@@ -8,12 +8,25 @@
     title: string
     description?: string
     danger: boolean
-    /** For a rollback: what would change, running → that generation. */
+    /** For a rollback or a deploy: what would change, running → that system. */
     diff?: Promise<Diff>
+    /** For a deploy: what the switch would do to units. */
+    activation?: Activation
     api: ReturnType<typeof agent>
     start: () => Promise<Started>
     ondone?: () => void
+    /** A next step offered once the job succeeds (a build's deploy). */
+    then?: { label: string; open: () => void }
   }
+
+  // The verbs dry-activate reports, in the order a switch does them.
+  const verbs: [string, string][] = [
+    ['stop', 'Stops'],
+    ['restart', 'Restarts'],
+    ['reload', 'Reloads'],
+    ['start', 'Starts'],
+    ['NOT stop', 'Leaves running (changed)'],
+  ]
 
   /** Units that take the host down (or away) when they start. */
   export const dangerous = (a: Action) =>
@@ -176,6 +189,22 @@
         {/await}
       {/if}
 
+      {#if job.activation}
+        {@const units = verbs.filter(([v]) => job.activation!.units[v]?.length)}
+        <div class="diff units">
+          {#each units as [verb, label] (verb)}
+            {@const list = job.activation.units[verb]}
+            <p>
+              <b class:remove={verb === 'stop'} class:change={verb === 'restart'}>{label} {list.length}</b>
+              <span class="mono muted">{list.join(', ')}</span>
+            </p>
+          {:else}
+            <p class="muted">The switch wouldn't stop, restart or start any unit.</p>
+          {/each}
+          {#if job.activation.text.includes('would restart systemd')}<p class="change">Re-executes systemd.</p>{/if}
+        </div>
+      {/if}
+
       {#if job.danger}
         <label>
           <span>Type <b class="mono">{job.host}</b> to confirm</span>
@@ -211,6 +240,11 @@
     <p class="muted small">
       {phase === 'running' ? 'Closing this leaves it running on the host.' : ''}
     </p>
+    {#if phase === 'done' && job.then}
+      <div class="buttons then">
+        <button class="go" onclick={job.then.open}>{job.then.label}</button>
+      </div>
+    {/if}
   {/if}
 </dialog>
 
@@ -314,6 +348,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .then {
+    margin-top: 0.75rem;
+  }
+  .units {
+    display: grid;
+    gap: 0.3rem;
+  }
+  .units p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .units b {
+    margin-right: 0.4rem;
   }
   .tally {
     display: flex;

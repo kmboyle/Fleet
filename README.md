@@ -17,7 +17,10 @@ boot), and how stale each flake input is.
 - [ ] v2, actions: run declared units from the UI
   - [x] module (`actions`, `rollback`, `operators`, a polkit rule), agent
         and hub API, Tailscale identity check
-  - [ ] UI: buttons, confirmations, live log
+  - [x] UI: buttons, confirmations, live log
+  - [x] deploy: a host builds its configuration at a git revision, shows
+        the closure diff and the units the switch would restart, then
+        switches to exactly that build
 
 ## Run it
 
@@ -92,15 +95,18 @@ play: `python3 -m http.server -d internal/hub/testdata/fortress 8099`.
 |---|---|
 | `GET /api/host` | hostname, uptime, running and booted systems, generations |
 | `GET /api/sizes` | closure size per generation and of the booted system |
-| `GET /api/diff?from=447&to=448` | added, removed and updated packages, size deltas, rebuild count; `from`/`to` take a generation number, `running` or `booted` |
+| `GET /api/diff?from=447&to=448` | added, removed and updated packages, size deltas, rebuild count; `from`/`to` take a generation number, `running`, `booted` or `build:<rev>` |
 | `GET /api/inputs` | the flake's direct inputs with revisions and ages |
 | `GET /api/upgrade` | the last `system.autoUpgrade` run (from the journal, so it survives the reboot that often follows) and the next |
 | `GET /api/whoami` | the caller's Tailscale identity, and whether it's an operator |
 | `GET /api/actions` | the host's actions and their units' state |
-| `GET /api/unit?unit=…` | an action unit's state: `activeState`, `result`, `changed` (rollbacks' `fleet-switch@` too) |
+| `GET /api/unit?unit=…` | an action unit's state: `activeState`, `result`, `changed` (rollbacks' and deploys' units too) |
+| `GET /api/builds` | finished builds, newest first: revision, commit time, system, and what `dry-activate` said |
 | `GET /api/log?unit=…&since=…` | an action unit's journal, as server-sent events |
 | `POST /api/actions/{name}` | start the action's unit (operators only) |
 | `POST /api/rollback/{generation}` | switch to that generation (operators only, `rollback` on) |
+| `POST /api/build/{ref}` | build the configuration at a full revision, or `head` (operators only, `deploy` on) |
+| `POST /api/deploy/{rev}` | switch to that revision's build (operators only, `deploy` on) |
 
 The hub serves `GET /api/fleet` (the overview) and `GET /api/whoami`, and
 proxies `/api/hosts/{name}/api/...` to each agent: `GET` to anyone, `POST`
@@ -128,6 +134,29 @@ tailscaled who is calling and check that against their `operators`. Both
 also refuse cross-origin browser requests, so a page elsewhere can't post
 from an operator's tailnet address. The agent sees the hub as the caller,
 so list the hub's machine (or its owner) among the agent's operators.
+
+## Deploys
+
+```nix
+services.fleet-agent.deploy = {
+  enable = true;
+  flake = "git+ssh://git@github.com/you/nixos-config";
+  attr = "myhost";                 # under nixosConfigurations; default: the hostname
+  sshKey = "/run/secrets/deploy";  # a read-only deploy key, if the repo is private
+  flags = ["--override-input" "nixpkgs" "github:nixos/nixpkgs/nixos-unstable"];
+};
+```
+
+Each host builds its own system, so an aarch64 host needs no remote builder.
+`fleet-build@head` (or `@<rev>`) runs as root like `nixos-upgrade`: it
+fetches the flake at that revision, builds it into `/var/lib/fleet-deploy`
+(a GC root, the newest `keep` are kept), and records `switch-to-configuration
+dry-activate`. The UI diffs the build against the running system and lists
+the units the switch would stop, restart and start. `fleet-deploy@<rev>`
+then sets the system profile to that exact store path and switches, so what
+you reviewed is what runs. A host that upgrades itself with
+`--override-input` should pass the same `flags`, or a deploy moves its
+inputs back to the revision's lock (the diff shows it).
 
 ## How diffs work
 

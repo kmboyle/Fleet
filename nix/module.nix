@@ -7,6 +7,9 @@ self: {
   ...
 }: let
   cfg = config.services.fleet-agent;
+  # Whether the agent starts anything at all.
+  starts = cfg.actions != {} || cfg.rollback || cfg.deploy.enable;
+  deployDir = "/var/lib/fleet-deploy";
 in {
   options.services.fleet-agent = {
     enable = lib.mkEnableOption "the Fleet agent";
@@ -102,6 +105,60 @@ in {
       `fleet-switch@<generation>` service
     '';
 
+    deploy = {
+      enable = lib.mkEnableOption ''
+        building this host's configuration at a git revision
+        (`fleet-build@<rev>`, or `fleet-build@head` for the latest),
+        previewing what it changes, and switching to exactly that build
+        (`fleet-deploy@<rev>`)
+      '';
+
+      flake = lib.mkOption {
+        type = lib.types.str;
+        example = "git+ssh://git@github.com/you/nixos-config";
+        description = ''
+          The configuration's flake, without a revision: builds add
+          `rev=`. It must have a git history (github:, git+ssh:, git+https:
+          and the like), not be a store path.
+        '';
+      };
+
+      attr = lib.mkOption {
+        type = lib.types.str;
+        default = config.networking.hostName;
+        defaultText = lib.literalExpression "config.networking.hostName";
+        description = "This host's name under the flake's `nixosConfigurations`.";
+      };
+
+      flags = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [];
+        example = ["--override-input" "nixpkgs" "github:nixos/nixpkgs/nixos-unstable"];
+        description = ''
+          Extra arguments to `nix build`. On a host that upgrades itself
+          with `--override-input`, pass the same here, or a deploy moves
+          its inputs back to the revision's lock.
+        '';
+      };
+
+      sshKey = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = lib.literalExpression ''config.sops.secrets."fleet-deploy-key".path'';
+        description = ''
+          A private key for fetching the flake over SSH, such as a
+          read-only deploy key. A path as a string, so the key stays out
+          of the store. Null: root's own SSH setup.
+        '';
+      };
+
+      keep = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 3;
+        description = "How many builds to keep (each is a GC root).";
+      };
+    };
+
     operators = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -117,8 +174,8 @@ in {
 
   config = lib.mkIf cfg.enable {
     # Without polkit, systemd lets only root start units.
-    security.polkit.enable = lib.mkIf (cfg.actions != {} || cfg.rollback) true;
-    security.polkit.extraConfig = lib.mkIf (cfg.actions != {} || cfg.rollback) ''
+    security.polkit.enable = lib.mkIf starts true;
+    security.polkit.extraConfig = lib.mkIf starts ''
       // Fleet: the agent may start its declared units, and only start them.
       polkit.addRule(function (action, subject) {
         if (action.id != "org.freedesktop.systemd1.manage-units" ||
@@ -128,7 +185,7 @@ in {
         }
         var unit = action.lookup("unit");
         var units = ${builtins.toJSON (lib.mapAttrsToList (_: a: a.unit) cfg.actions)};
-        if (units.indexOf(unit) >= 0${lib.optionalString cfg.rollback " ||\n    /^fleet-switch@[0-9]+\\.service$/.test(unit)"}) {
+        if (units.indexOf(unit) >= 0${lib.optionalString cfg.rollback " ||\n    /^fleet-switch@[0-9]+\\.service$/.test(unit)"}${lib.optionalString cfg.deploy.enable " ||\n    /^fleet-build@(head|[0-9a-f]{40})\\.service$/.test(unit) ||\n    /^fleet-deploy@[0-9a-f]{40}\\.service$/.test(unit)"}) {
           return polkit.Result.YES;
         }
         return polkit.Result.NOT_HANDLED;
@@ -146,6 +203,85 @@ in {
       '';
       serviceConfig.Type = "oneshot";
       # Like nixos-upgrade: a switch must not stop the unit running it.
+      restartIfChanged = false;
+      unitConfig.X-StopOnRemoval = false;
+    };
+
+    # Builds the configuration at a revision into ${deployDir}, with what
+    # switching to it would do. Like nixos-upgrade, it fetches as root.
+    systemd.services."fleet-build@" = lib.mkIf cfg.deploy.enable {
+      description = "Fleet: build this host's configuration at %i";
+      path = [config.nix.package pkgs.coreutils pkgs.gitMinimal pkgs.jq config.programs.ssh.package];
+      environment =
+        config.nix.envVars
+        // {HOME = "/root";}
+        // lib.optionalAttrs (cfg.deploy.sshKey != null) {
+          GIT_SSH_COMMAND = "ssh -i ${lib.escapeShellArg cfg.deploy.sshKey} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new";
+        }
+        // config.networking.proxy.envVars;
+      scriptArgs = "%i";
+      script = ''
+        set -o pipefail
+        dir=${deployDir}
+        flake=${lib.escapeShellArg cfg.deploy.flake}
+        case $flake in *\?*) sep='&' ;; *) sep='?' ;; esac
+
+        if [ "$1" = head ]; then
+          rev=$(nix flake metadata --refresh --json "$flake" | jq -r '.revision // empty')
+          if [ -z "$rev" ]; then
+            echo "$flake has no git revision" >&2
+            exit 1
+          fi
+          echo "head of $flake is $rev"
+        else
+          rev=$1
+        fi
+        pinned="$flake''${sep}rev=$rev"
+
+        nix build --print-build-logs --out-link "$dir/$rev" \
+          ${lib.escapeShellArgs cfg.deploy.flags} \
+          "$pinned#nixosConfigurations.${lib.escapeShellArg cfg.deploy.attr}.config.system.build.toplevel"
+        echo "built $(readlink "$dir/$rev")"
+
+        # What a switch would stop, restart and start. Informative only:
+        # a failed dry run doesn't fail the build.
+        "$dir/$rev/bin/switch-to-configuration" dry-activate 2>&1 | tee "$dir/$rev.activate.tmp" ||
+          echo "dry-activate failed: $?" | tee -a "$dir/$rev.activate.tmp"
+        mv "$dir/$rev.activate.tmp" "$dir/$rev.activate"
+
+        # The metadata comes last: it marks the build finished.
+        nix flake metadata --json "$pinned" >"$dir/$rev.json.tmp"
+        mv "$dir/$rev.json.tmp" "$dir/$rev.json"
+
+        ls -t "$dir"/*.json | tail -n +${toString (cfg.deploy.keep + 1)} | while read -r meta; do
+          old=''${meta%.json}
+          echo "dropping the build of $(basename "$old")"
+          rm -f "$old" "$old.json" "$old.activate"
+        done
+      '';
+      serviceConfig = {
+        Type = "oneshot";
+        StateDirectory = "fleet-deploy";
+      };
+      restartIfChanged = false;
+    };
+
+    # Switches to a finished build, like nixos-rebuild switch.
+    systemd.services."fleet-deploy@" = lib.mkIf cfg.deploy.enable {
+      description = "Fleet: deploy this host's configuration at %i";
+      path = [config.nix.package pkgs.coreutils];
+      scriptArgs = "%i";
+      script = ''
+        dir=${deployDir}
+        if [ ! -e "$dir/$1.json" ]; then
+          echo "no finished build of $1" >&2
+          exit 1
+        fi
+        system=$(readlink -f "$dir/$1")
+        nix-env --profile /nix/var/nix/profiles/system --set "$system"
+        exec "$system/bin/switch-to-configuration" switch
+      '';
+      serviceConfig.Type = "oneshot";
       restartIfChanged = false;
       unitConfig.X-StopOnRemoval = false;
     };
@@ -176,6 +312,7 @@ in {
             "${pkgs.writeText "fleet-actions.json" (builtins.toJSON cfg.actions)}"
           ]
           ++ lib.optional cfg.rollback "-rollback"
+          ++ lib.optionals cfg.deploy.enable ["-deploy-dir" deployDir]
           ++ lib.concatMap (o: ["-operator" o]) cfg.operators);
         # DynamicUser's name is the unit's, fleet-agent: the polkit rule
         # matches on it.
