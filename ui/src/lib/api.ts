@@ -103,7 +103,13 @@ export type Actions = { actions: Action[]; rollback: boolean; deploy: boolean }
 
 /** What switching to a build would do to units, by verb ("stop",
  *  "restart", "reload", "start", "NOT stop"), from dry-activate. */
-export type Activation = { units: Record<string, string[]>; text: string }
+export type Activation = {
+  units: Record<string, string[]>
+  text: string
+  /** NixOS-wide user units that differ from the running system, by
+   *  "changed", "added", "removed". A switch doesn't restart them. */
+  user?: Record<string, string[]>
+}
 
 /** The configuration built at a git revision, ready to deploy
  *  (internal/deploy). */

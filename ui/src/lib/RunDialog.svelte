@@ -28,6 +28,14 @@
     ['NOT stop', 'Leaves running (changed)'],
   ]
 
+  // User units (etc/systemd/user): the switch reloads user managers but
+  // restarts nothing, so a changed unit runs the old way until restarted.
+  const userVerbs: [string, string][] = [
+    ['changed', 'User units changed (restart by hand)'],
+    ['added', 'User units added'],
+    ['removed', 'User units removed'],
+  ]
+
   /** Units that take the host down (or away) when they start. */
   export const dangerous = (a: Action) =>
     /^(reboot|poweroff|halt|kexec|soft-reboot)\.target$/.test(a.unit) || /reboot|poweroff|shutdown/.test(a.name)
@@ -199,7 +207,14 @@
               <span class="mono muted">{list.join(', ')}</span>
             </p>
           {:else}
-            <p class="muted">The switch wouldn't stop, restart or start any unit.</p>
+            <p class="muted">The switch wouldn't stop, restart or start any system unit.</p>
+          {/each}
+          {#each userVerbs.filter(([v]) => job.activation!.user?.[v]?.length) as [verb, label] (verb)}
+            {@const list = job.activation.user![verb]}
+            <p>
+              <b class:change={verb === 'changed'} class:remove={verb === 'removed'}>{label} {list.length}</b>
+              <span class="mono muted">{list.join(', ')}</span>
+            </p>
           {/each}
           {#if job.activation.text.includes('would restart systemd')}<p class="change">Re-executes systemd.</p>{/if}
         </div>

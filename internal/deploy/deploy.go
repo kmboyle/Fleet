@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -67,7 +68,15 @@ type Build struct {
 type Activation struct {
 	Units map[string][]string `json:"units"`
 	Text  string              `json:"text"`
+	// User is the NixOS-wide user units (etc/systemd/user) that differ
+	// from the running system's, by "changed", "added" and "removed".
+	// dry-activate covers system units only, and a switch reloads user
+	// managers without restarting their units.
+	User map[string][]string `json:"user,omitempty"`
 }
+
+// Running is the system a build's user units are compared against.
+var Running = nixos.Default.Running
 
 // switch-to-configuration's dry-activate lines: "would restart the
 // following units: a.service, b.service".
@@ -149,5 +158,84 @@ func Get(dir, rev string) (Build, error) {
 		return Build{}, err
 	}
 	b.Activation = ParseActivation(string(text))
+	if b.Activation.User, err = UserUnits(Running, base); err != nil {
+		return Build{}, err
+	}
 	return b, nil
+}
+
+// UserUnits compares two systems' etc/systemd/user. A unit's drop-ins
+// (<unit>.d) count as the unit; .wants/.requires links are left out,
+// since the units they point at show up themselves.
+func UserUnits(from, to string) (map[string][]string, error) {
+	a, err := userUnitFiles(from)
+	if err != nil {
+		return nil, err
+	}
+	b, err := userUnitFiles(to)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for u, f := range b {
+		g, ok := a[u]
+		switch {
+		case !ok:
+			out["added"] = append(out["added"], u)
+		case !maps.Equal(f, g):
+			out["changed"] = append(out["changed"], u)
+		}
+	}
+	for u := range a {
+		if _, ok := b[u]; !ok {
+			out["removed"] = append(out["removed"], u)
+		}
+	}
+	for _, l := range out {
+		slices.Sort(l)
+	}
+	return out, nil
+}
+
+// userUnitFiles maps each unit in system/etc/systemd/user to its files
+// (relative path → resolved store path). A system without the directory
+// has no user units.
+func userUnitFiles(system string) (map[string]map[string]string, error) {
+	root, err := filepath.EvalSymlinks(filepath.Join(system, "etc/systemd/user"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	units := map[string]map[string]string{}
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		top, _, _ := strings.Cut(rel, string(filepath.Separator))
+		if strings.HasSuffix(top, ".wants") || strings.HasSuffix(top, ".requires") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		target, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			target = "(dangling)"
+		} else if err != nil {
+			return err
+		}
+		unit := strings.TrimSuffix(top, ".d")
+		if units[unit] == nil {
+			units[unit] = map[string]string{}
+		}
+		units[unit][rel] = target
+		return nil
+	})
+	return units, err
 }

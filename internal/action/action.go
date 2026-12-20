@@ -86,7 +86,41 @@ func Status(ctx context.Context, unit string) (State, error) {
 			s.Changed, _ = strconv.ParseInt(strings.TrimPrefix(v, "@"), 10, 64)
 		}
 	}
+	// systemd unloads a template instance (fleet-build@, fleet-deploy@,
+	// fleet-switch@) once it ends well, and a reloaded unit has no
+	// StateChangeTimestamp: take the time of its last journal entry, so a
+	// finished run still reads as newer than its start.
+	if s.Changed == 0 && (s.ActiveState == "inactive" || s.ActiveState == "failed") {
+		s.Changed = lastLogged(ctx, unit)
+	}
 	return s, nil
+}
+
+// lastLogged is the time of the unit's newest journal entry, in unix
+// seconds; 0 if it has none.
+func lastLogged(ctx context.Context, unit string) int64 {
+	out, err := exec.CommandContext(ctx, "journalctl", "--unit="+unit, "--lines=1",
+		"--output=json", "--output-fields=MESSAGE", "--quiet", "--no-pager").Output()
+	if err != nil {
+		return 0 // journalctl fails when no entry matches the unit
+	}
+	return parseRealtime(out)
+}
+
+// parseRealtime reads __REALTIME_TIMESTAMP (microseconds, as a string)
+// from one journalctl JSON entry.
+func parseRealtime(entry []byte) int64 {
+	var e struct {
+		Realtime string `json:"__REALTIME_TIMESTAMP"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(entry), &e) != nil {
+		return 0
+	}
+	us, err := strconv.ParseInt(e.Realtime, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return us / 1_000_000
 }
 
 // Follow writes the unit's journal as server-sent events, one journal

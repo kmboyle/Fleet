@@ -61,6 +61,7 @@ would start the following units: new.service, new.timer
 }
 
 func TestList(t *testing.T) {
+	Running = t.TempDir() // no user units on either side
 	dir := t.TempDir()
 	sys := filepath.Join(t.TempDir(), "system")
 	os.MkdirAll(sys, 0o755)
@@ -99,5 +100,69 @@ func TestList(t *testing.T) {
 	}
 	if _, err := Get(dir, "../etc"); err == nil {
 		t.Error("Get took a bad revision")
+	}
+}
+
+func TestUserUnits(t *testing.T) {
+	store := t.TempDir()
+	file := func(name, body string) string {
+		p := filepath.Join(store, name)
+		os.WriteFile(p, []byte(body), 0o644)
+		return p
+	}
+	dmsOld, dmsNew := file("dms-old", "a"), file("dms-new", "b")
+	same, gone, extra := file("same", "s"), file("gone", "g"), file("extra", "e")
+	override := file("override", "o")
+
+	// system/etc is a link into the store, as in a real system.
+	system := func(links map[string]string) string {
+		sys := t.TempDir()
+		etc := t.TempDir()
+		for rel, target := range links {
+			p := filepath.Join(etc, "systemd/user", rel)
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.Symlink(target, p)
+		}
+		os.Symlink(etc, filepath.Join(sys, "etc"))
+		return sys
+	}
+	from := system(map[string]string{
+		"dms.service":                       dmsOld,
+		"same.service":                      same,
+		"gone.service":                      gone,
+		"tray.service":                      same,
+		"default.target.wants/same.service": same,
+	})
+	to := system(map[string]string{
+		"dms.service":                      dmsNew,
+		"same.service":                     same,
+		"new.service":                      extra,
+		"tray.service":                     same,
+		"tray.service.d/override.conf":     override,
+		"default.target.wants/new.service": extra,
+	})
+	got, err := UserUnits(from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"changed": {"dms.service", "tray.service"},
+		"added":   {"new.service"},
+		"removed": {"gone.service"},
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if !slices.Equal(got[k], v) {
+			t.Errorf("%s: got %v, want %v", k, got[k], v)
+		}
+	}
+
+	if got, err := UserUnits(from, from); err != nil || len(got) != 0 {
+		t.Errorf("same system: %v, %v", got, err)
+	}
+	if got, err := UserUnits(t.TempDir(), from); err != nil || len(got["added"]) != 4 {
+		t.Errorf("no etc: %v, %v", got, err)
 	}
 }
