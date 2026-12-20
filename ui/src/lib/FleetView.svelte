@@ -110,6 +110,9 @@
         <div class="facts small">
           {#if h.nixosVersion}<span>NixOS <b>{h.nixosVersion}</b></span>{/if}
           {#if h.kernel}<span>kernel <b>{h.kernel}</b></span>{/if}
+          {#if h.configRev || h.configDirty}
+            <span title={h.configRev}>config <b class="mono">{h.configRev ? h.configRev.slice(0, 7) : '?'}</b>{#if h.configDirty}<b class="dirty"> dirty</b>{/if}</span>
+          {/if}
           {#if h.generation}
             <span>gen <b>#{h.generation}</b>{#if h.generationCreated}, built {ago(h.generationCreated)}{/if}</span>
           {:else}
@@ -186,6 +189,9 @@
   .facts b {
     color: var(--text);
     font-weight: 600;
+  }
+  .facts b.dirty {
+    color: var(--change);
   }
   .small {
     font-size: 0.85rem;

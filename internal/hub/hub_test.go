@@ -54,7 +54,7 @@ func TestSummarize(t *testing.T) {
 
 	desktop := &nixos.Host{
 		Hostname: "kbznixhypr",
-		Running:  nixos.System{Path: "/nix/store/a-sys", NixosVersion: "26.11.20261023.3ec6363", Kernel: "6.18.58"},
+		Running:  nixos.System{Path: "/nix/store/a-sys", NixosVersion: "26.11.20261023.3ec6363", Kernel: "6.18.58", ConfigRev: "a9eae39f262afe950b26e5b028e8ca199bc117f5", ConfigDirty: true},
 		Booted:   nixos.System{Path: "/nix/store/a-sys", Kernel: "6.18.58"},
 		Generations: []nixos.Generation{
 			{Number: 447, Created: 100, System: nixos.System{Path: "/nix/store/old"}},
@@ -74,6 +74,9 @@ func TestSummarize(t *testing.T) {
 	}
 	if f.Lock == nil || *f.Lock != (Nixpkgs{Rev: "b0c1a2f", Date: "2026-11-20"}) {
 		t.Errorf("lock: %+v", f.Lock)
+	}
+	if d := f.Hosts[0]; d.ConfigRev != "a9eae39f262afe950b26e5b028e8ca199bc117f5" || !d.ConfigDirty {
+		t.Errorf("config: %q dirty=%v", d.ConfigRev, d.ConfigDirty)
 	}
 	if names := []string{f.Hosts[0].Name, f.Hosts[1].Name, f.Hosts[2].Name}; !slices.Equal(names, []string{"desktop", "fortress", "devbox"}) {
 		t.Errorf("order: %v", names)

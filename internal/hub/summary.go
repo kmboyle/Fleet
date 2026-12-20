@@ -38,6 +38,10 @@ type Host struct {
 	NixosVersion string `json:"nixosVersion,omitempty"`
 	Kernel       string `json:"kernel,omitempty"`
 	UptimeSec    int64  `json:"uptimeSec,omitempty"`
+	// ConfigRev is the configuration commit the running system was built
+	// from, and ConfigDirty whether the tree had uncommitted changes.
+	ConfigRev   string `json:"configRev,omitempty"`
+	ConfigDirty bool   `json:"configDirty,omitempty"`
 	// Generation is the running generation; 0 when it isn't one (a
 	// `nixos-rebuild test`) or is unknown.
 	Generation        int   `json:"generation,omitempty"`
@@ -103,6 +107,7 @@ func fillHost(h *Host, s Snapshot) {
 	h.NixosVersion = n.Running.NixosVersion
 	h.Kernel = n.Running.Kernel
 	h.UptimeSec = n.UptimeSec
+	h.ConfigRev, h.ConfigDirty = n.Running.ConfigRev, n.Running.ConfigDirty
 	h.Generations = len(n.Generations)
 	for _, g := range n.Generations {
 		if g.Running {

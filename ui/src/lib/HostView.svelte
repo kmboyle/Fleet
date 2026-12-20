@@ -197,6 +197,9 @@
         <div class="facts">
           <span>NixOS <b>{host.running.nixosVersion}</b></span>
           <span>kernel <b>{host.running.kernel}</b></span>
+          {#if host.running.configRev || host.running.configDirty}
+            <span title={host.running.configRev}>config <b class="mono">{host.running.configRev ? host.running.configRev.slice(0, 7) : '?'}</b>{#if host.running.configDirty}<b class="dirty"> dirty</b>{/if}</span>
+          {/if}
           <span>up <b>{duration(host.uptimeSec)}</b></span>
           <span><b>{host.generations.length}</b> generations kept</span>
         </div>
@@ -339,6 +342,9 @@
   .facts b {
     color: var(--text);
     font-weight: 600;
+  }
+  .facts b.dirty {
+    color: var(--change);
   }
   .actions {
     display: flex;

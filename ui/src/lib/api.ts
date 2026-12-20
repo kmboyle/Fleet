@@ -5,6 +5,10 @@ export type System = {
   nixosVersion?: string
   nixpkgsRev?: string
   kernel?: string
+  /** The configuration commit it was built from (system.configurationRevision). */
+  configRev?: string
+  /** Built from a tree with uncommitted changes. */
+  configDirty?: boolean
 }
 
 export type Generation = System & {
@@ -73,6 +77,8 @@ export type FleetHost = {
   nixosVersion?: string
   kernel?: string
   uptimeSec?: number
+  configRev?: string
+  configDirty?: boolean
   generation?: number
   generationCreated?: number
   generations: number

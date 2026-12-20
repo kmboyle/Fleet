@@ -86,3 +86,27 @@ func TestRead(t *testing.T) {
 		t.Error("Resolve(9) found a generation that doesn't exist")
 	}
 }
+
+func TestParseConfigRev(t *testing.T) {
+	script := func(json string) []byte {
+		return []byte("#! /bin/bash\ncase \"$1\" in\n  --json)\n    cat <<'EOF'\n" + json + "\nEOF\n    ;;\nesac\n")
+	}
+	const rev = "a9eae39f262afe950b26e5b028e8ca199bc117f5"
+	for _, c := range []struct {
+		in    []byte
+		rev   string
+		dirty bool
+	}{
+		{script(`{"nixosVersion":"27.05","configurationRevision":"` + rev + `"}`), rev, false},
+		{script(`{"configurationRevision":"` + rev + `-dirty"}`), rev, true},
+		{script(`{"configurationRevision":"dirty"}`), "", true},
+		{script(`{"nixosVersion":"27.05"}`), "", false},
+		{[]byte("no heredoc"), "", false},
+		{script(`not json`), "", false},
+	} {
+		r, d := parseConfigRev(c.in)
+		if r != c.rev || d != c.dirty {
+			t.Errorf("parseConfigRev(%q) = %q, %v; want %q, %v", c.in, r, d, c.rev, c.dirty)
+		}
+	}
+}

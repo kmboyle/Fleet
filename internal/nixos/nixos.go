@@ -3,7 +3,9 @@
 package nixos
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,6 +40,12 @@ type System struct {
 	// ("26.11.20261023.3ec6363").
 	NixpkgsRev string `json:"nixpkgsRev,omitempty"`
 	Kernel     string `json:"kernel,omitempty"`
+	// ConfigRev is the configuration's git revision
+	// (system.configurationRevision), when the configuration sets it.
+	ConfigRev string `json:"configRev,omitempty"`
+	// ConfigDirty says the configuration was built from a dirty tree:
+	// ConfigRev is then the commit the changes sit on, or empty.
+	ConfigDirty bool `json:"configDirty,omitempty"`
 }
 
 type Generation struct {
@@ -126,11 +134,43 @@ func ReadSystem(link string) (System, error) {
 			s.NixpkgsRev = s.NixosVersion[i+1:]
 		}
 	}
+	if b, err := os.ReadFile(filepath.Join(path, "sw/bin/nixos-version")); err == nil {
+		s.ConfigRev, s.ConfigDirty = parseConfigRev(b)
+	}
 	// kernel -> /nix/store/<hash>-linux-6.18.58/bzImage
 	if k, err := os.Readlink(filepath.Join(path, "kernel")); err == nil {
 		s.Kernel = store.ParseName(filepath.Base(filepath.Dir(k))).Version
 	}
 	return s, nil
+}
+
+// parseConfigRev reads configurationRevision from the JSON that a
+// system's nixos-version script prints for --json, without running it.
+// The NixOS module sets it to self.rev, self.dirtyRev ("<rev>-dirty") or
+// "dirty".
+func parseConfigRev(script []byte) (rev string, dirty bool) {
+	_, rest, ok := bytes.Cut(script, []byte("cat <<'EOF'\n"))
+	if !ok {
+		return "", false
+	}
+	doc, _, ok := bytes.Cut(rest, []byte("\nEOF"))
+	if !ok {
+		return "", false
+	}
+	var v struct {
+		ConfigurationRevision string `json:"configurationRevision"`
+	}
+	if json.Unmarshal(doc, &v) != nil {
+		return "", false
+	}
+	rev = v.ConfigurationRevision
+	if rev == "dirty" {
+		return "", true
+	}
+	if r, ok := strings.CutSuffix(rev, "-dirty"); ok {
+		return r, true
+	}
+	return rev, false
 }
 
 func readUptime(path string) int64 {
