@@ -17,6 +17,20 @@ type Fleet struct {
 	// Lock is the nixpkgs in the hub's reference flake.lock (the
 	// configuration's main branch); nil without one.
 	Lock *Nixpkgs `json:"lock"`
+	// Config is the newest configuration commit built or running
+	// anywhere in the fleet: what hosts' ConfigBehind counts from. Nil
+	// until some system records its commit number.
+	Config *ConfigCommit `json:"config"`
+}
+
+// ConfigCommit is one configuration commit, numbered by its place on the
+// branch (git rev-list --count): on a linear branch the difference of two
+// numbers is the commits between them.
+type ConfigCommit struct {
+	Rev       string `json:"rev"`
+	RevCount  int    `json:"revCount"`
+	Committed int64  `json:"committed,omitempty"` // unix seconds
+	Host      string `json:"host"`                // who built or runs it
 }
 
 // Nixpkgs is one nixpkgs revision. Hosts only report the short rev and its
@@ -42,6 +56,13 @@ type Host struct {
 	// from, and ConfigDirty whether the tree had uncommitted changes.
 	ConfigRev   string `json:"configRev,omitempty"`
 	ConfigDirty bool   `json:"configDirty,omitempty"`
+	// ConfigBehind is how many commits the running configuration is
+	// behind the fleet's newest (Fleet.Config); nil when either commit's
+	// number is unknown.
+	ConfigBehind *int `json:"configBehind,omitempty"`
+	// ConfigCommitted is the running configuration commit's time, in
+	// unix seconds; 0 when unknown.
+	ConfigCommitted int64 `json:"configCommitted,omitempty"`
 	// Generation is the running generation; 0 when it isn't one (a
 	// `nixos-rebuild test`) or is unknown.
 	Generation        int   `json:"generation,omitempty"`
@@ -63,6 +84,8 @@ type Host struct {
 	// Behind lists what the host's nixpkgs is older than: "fleet" (the
 	// newest running elsewhere) and/or "lock" (the reference lock).
 	Behind []string `json:"behind"`
+
+	configRevCount int // the running configuration's number; 0: unknown
 }
 
 // Summarize builds the overview from snapshots, in target order. lock is
@@ -98,7 +121,50 @@ func Summarize(targets []Target, snaps map[string]Snapshot, lock []flakelock.Inp
 			h.Behind = append(h.Behind, "lock")
 		}
 	}
+	configBehind(&f, targets, snaps)
 	return f
+}
+
+// configBehind finds the fleet's newest configuration commit and counts
+// each host's commits behind it. Commit numbers come from the systems
+// themselves (the module's configFlake) and from hosts' builds, which
+// also number systems deployed by hand before either existed.
+func configBehind(f *Fleet, targets []Target, snaps map[string]Snapshot) {
+	counts := map[string]int{} // rev -> number
+	consider := func(rev string, n int, committed int64, host string) {
+		if rev == "" || n <= 0 {
+			return
+		}
+		counts[rev] = n
+		if f.Config == nil || n > f.Config.RevCount {
+			f.Config = &ConfigCommit{Rev: rev, RevCount: n, Committed: committed, Host: host}
+		}
+	}
+	for _, t := range targets {
+		s := snaps[t.Name]
+		for _, b := range s.Builds {
+			consider(b.Rev, b.RevCount, b.LastModified, t.Name)
+		}
+	}
+	for i := range f.Hosts {
+		h := &f.Hosts[i]
+		consider(h.ConfigRev, h.configRevCount, h.ConfigCommitted, h.Name)
+	}
+	if f.Config == nil {
+		return
+	}
+	for i := range f.Hosts {
+		h := &f.Hosts[i]
+		n := h.configRevCount
+		if n == 0 {
+			n = counts[h.ConfigRev]
+		}
+		if n == 0 {
+			continue
+		}
+		behind := max(f.Config.RevCount-n, 0)
+		h.ConfigBehind = &behind
+	}
 }
 
 func fillHost(h *Host, s Snapshot) {
@@ -108,6 +174,7 @@ func fillHost(h *Host, s Snapshot) {
 	h.Kernel = n.Running.Kernel
 	h.UptimeSec = n.UptimeSec
 	h.ConfigRev, h.ConfigDirty = n.Running.ConfigRev, n.Running.ConfigDirty
+	h.ConfigCommitted, h.configRevCount = n.Running.ConfigCommitted, n.Running.ConfigRevCount
 	h.Generations = len(n.Generations)
 	for _, g := range n.Generations {
 		if g.Running {

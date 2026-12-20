@@ -74,7 +74,7 @@ func TestList(t *testing.T) {
 		os.WriteFile(base+".json", []byte(meta), 0o644)
 		os.Chtimes(base+".json", at, at)
 	}
-	build(revA, time.Unix(1000, 0), `{"lastModified": 900, "url": "github:o/r?rev=`+revA+`", "revision": "`+revA+`"}`)
+	build(revA, time.Unix(1000, 0), `{"lastModified": 900, "revCount": 41, "url": "github:o/r?rev=`+revA+`", "revision": "`+revA+`"}`)
 	build(revB, time.Unix(2000, 0), `{"lastModified": 1900}`)
 	// Unfinished: no metadata yet.
 	os.Symlink(sys, filepath.Join(dir, revC))
@@ -90,7 +90,7 @@ func TestList(t *testing.T) {
 		t.Fatalf("got %+v", builds)
 	}
 	a := builds[1]
-	if a.Built != 1000 || a.LastModified != 900 || a.Path != sys || a.NixpkgsRev != "0e38b80" ||
+	if a.Built != 1000 || a.LastModified != 900 || a.RevCount != 41 || builds[0].RevCount != 0 || a.Path != sys || a.NixpkgsRev != "0e38b80" ||
 		!slices.Equal(a.Activation.Units["restart"], []string{"a.service"}) {
 		t.Errorf("got %+v", a)
 	}

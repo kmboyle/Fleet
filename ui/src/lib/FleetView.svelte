@@ -122,6 +122,13 @@
         </div>
 
         <div class="badges">
+          {#if h.configBehind && fleet.config}
+            <span
+              class="badge warn"
+              title="{fleet.config.rev.slice(0, 7)}, built or running on {fleet.config.host}, is {h.configBehind} commit{h.configBehind === 1 ? '' : 's'} newer than this host's configuration"
+              >config {h.configBehind} commit{h.configBehind === 1 ? '' : 's'} behind</span
+            >
+          {/if}
           {#if h.behind.includes('fleet')}
             <span class="badge warn" title="Newer nixpkgs runs on {fleet.newest?.host}">behind the fleet</span>
           {/if}

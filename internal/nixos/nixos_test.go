@@ -110,3 +110,21 @@ func TestParseConfigRev(t *testing.T) {
 		}
 	}
 }
+
+func TestReadSystemConfig(t *testing.T) {
+	root := t.TempDir()
+	sys := fakeSystem(t, root, "sys", "26.11.20261023.3ec6363", "6.18.58")
+	if s, err := ReadSystem(sys); err != nil || s.ConfigRevCount != 0 || s.ConfigCommitted != 0 {
+		t.Fatalf("without config.json: %+v, %v", s, err)
+	}
+	// etc is a link to the etc derivation's tree, as in a real system.
+	etc := filepath.Join(root, "store", "etc", "etc")
+	os.MkdirAll(filepath.Join(etc, "fleet"), 0o755)
+	os.WriteFile(filepath.Join(etc, "fleet", "config.json"),
+		[]byte(`{"rev": "16521b1d46590111d29df0f779cfb8263af961af", "revCount": 321, "lastModified": 1797808627}`), 0o644)
+	os.Symlink(etc, filepath.Join(sys, "etc"))
+	s, err := ReadSystem(sys)
+	if err != nil || s.ConfigRevCount != 321 || s.ConfigCommitted != 1797808627 {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+}

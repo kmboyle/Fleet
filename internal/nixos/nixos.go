@@ -46,6 +46,12 @@ type System struct {
 	// ConfigDirty says the configuration was built from a dirty tree:
 	// ConfigRev is then the commit the changes sit on, or empty.
 	ConfigDirty bool `json:"configDirty,omitempty"`
+	// ConfigRevCount is the configuration commit's number on its branch
+	// (git rev-list --count), and ConfigCommitted its time in unix
+	// seconds, from the module's /etc/fleet/config.json; 0 when the
+	// system has none.
+	ConfigRevCount  int   `json:"configRevCount,omitempty"`
+	ConfigCommitted int64 `json:"configCommitted,omitempty"`
 }
 
 type Generation struct {
@@ -136,6 +142,15 @@ func ReadSystem(link string) (System, error) {
 	}
 	if b, err := os.ReadFile(filepath.Join(path, "sw/bin/nixos-version")); err == nil {
 		s.ConfigRev, s.ConfigDirty = parseConfigRev(b)
+	}
+	if b, err := os.ReadFile(filepath.Join(path, "etc/fleet/config.json")); err == nil {
+		var c struct {
+			RevCount     int   `json:"revCount"`
+			LastModified int64 `json:"lastModified"`
+		}
+		if json.Unmarshal(b, &c) == nil {
+			s.ConfigRevCount, s.ConfigCommitted = c.RevCount, c.LastModified
+		}
 	}
 	// kernel -> /nix/store/<hash>-linux-6.18.58/bzImage
 	if k, err := os.Readlink(filepath.Join(path, "kernel")); err == nil {

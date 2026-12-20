@@ -54,8 +54,11 @@ func Unit(unit string) bool {
 type Build struct {
 	Rev string `json:"rev"`
 	// LastModified is the commit's time, in unix seconds.
-	LastModified int64  `json:"lastModified,omitempty"`
-	URL          string `json:"url,omitempty"`
+	LastModified int64 `json:"lastModified,omitempty"`
+	// RevCount is the commit's number on its branch (git rev-list
+	// --count); 0 when the flake's type doesn't say (github:).
+	RevCount int    `json:"revCount,omitempty"`
+	URL      string `json:"url,omitempty"`
 	// Built is when the build finished, in unix seconds.
 	Built int64 `json:"built"`
 	nixos.System
@@ -141,8 +144,9 @@ func Get(dir, rev string) (Build, error) {
 	b := Build{Rev: rev}
 	if err := json.Unmarshal(meta, &struct {
 		LastModified *int64  `json:"lastModified"`
+		RevCount     *int    `json:"revCount"`
 		URL          *string `json:"url"`
-	}{&b.LastModified, &b.URL}); err != nil {
+	}{&b.LastModified, &b.RevCount, &b.URL}); err != nil {
 		return Build{}, fmt.Errorf("%s.json: %w", base, err)
 	}
 	if b.System, err = nixos.ReadSystem(base); err != nil {

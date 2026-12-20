@@ -1,0 +1,24 @@
+[
+  {
+    "rev": "cccccccccccccccccccccccccccccccccccccccc",
+    "lastModified": 1797900000,
+    "revCount": 14,
+    "built": 1797900100,
+    "path": "/nix/store/c-sys",
+    "activation": {
+      "units": {},
+      "text": ""
+    }
+  },
+  {
+    "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "lastModified": 1797800000,
+    "revCount": 12,
+    "built": 1797800100,
+    "path": "/nix/store/b-sys",
+    "activation": {
+      "units": {},
+      "text": ""
+    }
+  }
+]

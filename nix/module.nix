@@ -159,6 +159,19 @@ in {
       };
     };
 
+    configFlake = lib.mkOption {
+      type = lib.types.nullOr lib.types.attrs;
+      default = null;
+      example = lib.literalExpression "inputs.self";
+      description = ''
+        The configuration's own flake, `inputs.self`. Fleet records its
+        revision, commit number (`revCount`) and commit time in
+        /etc/fleet/config.json, part of every generation, so the hub can
+        say how many commits each system is behind the newest build.
+        Hosts built from a github: flake get no commit number.
+      '';
+    };
+
     operators = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -173,6 +186,14 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    environment.etc."fleet/config.json" = lib.mkIf (cfg.configFlake != null) {
+      text = builtins.toJSON {
+        rev = cfg.configFlake.rev or cfg.configFlake.dirtyRev or null;
+        revCount = cfg.configFlake.revCount or null;
+        lastModified = cfg.configFlake.lastModified or null;
+      };
+    };
+
     # Without polkit, systemd lets only root start units.
     security.polkit.enable = lib.mkIf starts true;
     security.polkit.extraConfig = lib.mkIf starts ''

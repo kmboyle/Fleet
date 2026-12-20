@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kmboyle/fleet/internal/deploy"
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/nixos"
 	"github.com/kmboyle/fleet/internal/upgrade"
@@ -40,6 +41,9 @@ type Snapshot struct {
 	Host    *nixos.Host
 	Inputs  []flakelock.Input
 	Upgrade *upgrade.Status
+	// Builds is the host's finished configuration builds (empty with
+	// deploys off).
+	Builds []deploy.Build
 	// LastSeen is when /api/host last answered; zero if it never has.
 	LastSeen time.Time
 	// Err is why the latest poll failed; empty when it succeeded.
@@ -88,21 +92,24 @@ func (h *Hub) PollAll(ctx context.Context) {
 	wg.Wait()
 }
 
-// poll asks one agent for its host, inputs and upgrade status. Each answer
+// poll asks one agent for its host, inputs, upgrade status and builds. Each answer
 // replaces the last only when it arrives intact.
 func (h *Hub) poll(ctx context.Context, t Target) {
 	var (
 		host    nixos.Host
 		inputs  []flakelock.Input
 		upg     upgrade.Status
+		builds  []deploy.Build
 		hostErr error
 		inErr   error
 		upErr   error
+		buErr   error
 		wg      sync.WaitGroup
 	)
 	wg.Go(func() { hostErr = h.get(ctx, t.URL+"/api/host", &host) })
 	wg.Go(func() { inErr = h.get(ctx, t.URL+"/api/inputs", &inputs) })
 	wg.Go(func() { upErr = h.get(ctx, t.URL+"/api/upgrade", &upg) })
+	wg.Go(func() { buErr = h.get(ctx, t.URL+"/api/builds", &builds) })
 	wg.Wait()
 
 	h.mu.Lock()
@@ -120,7 +127,10 @@ func (h *Hub) poll(ctx context.Context, t Target) {
 	if upErr == nil {
 		s.Upgrade = &upg
 	}
-	if err := errors.Join(inErr, upErr); err != nil {
+	if buErr == nil {
+		s.Builds = builds
+	}
+	if err := errors.Join(inErr, upErr, buErr); err != nil {
 		s.Err = err.Error()
 	}
 }

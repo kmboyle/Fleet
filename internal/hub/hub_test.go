@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ func TestSummarize(t *testing.T) {
 
 	desktop := &nixos.Host{
 		Hostname: "kbznixhypr",
-		Running:  nixos.System{Path: "/nix/store/a-sys", NixosVersion: "26.11.20261023.3ec6363", Kernel: "6.18.58", ConfigRev: "a9eae39f262afe950b26e5b028e8ca199bc117f5", ConfigDirty: true},
+		Running:  nixos.System{Path: "/nix/store/a-sys", NixosVersion: "26.11.20261023.3ec6363", Kernel: "6.18.58", ConfigRev: "a9eae39f262afe950b26e5b028e8ca199bc117f5", ConfigDirty: true, ConfigRevCount: 10},
 		Booted:   nixos.System{Path: "/nix/store/a-sys", Kernel: "6.18.58"},
 		Generations: []nixos.Generation{
 			{Number: 447, Created: 100, System: nixos.System{Path: "/nix/store/old"}},
@@ -101,7 +102,22 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("fortress upgrade: %+v", fo.Upgrade)
 	}
 
+	// Fortress built a newer commit than it runs; it numbers its running
+	// commit through its build of it, the desktop through its own record.
+	if c := f.Config; c == nil || *c != (ConfigCommit{Rev: strings.Repeat("c", 40), RevCount: 14, Committed: 1797900000, Host: "fortress"}) {
+		t.Errorf("config: %+v", f.Config)
+	}
+	if b := d.ConfigBehind; b == nil || *b != 4 {
+		t.Errorf("desktop config behind: %v", b)
+	}
+	if b := fo.ConfigBehind; b == nil || *b != 2 {
+		t.Errorf("fortress config behind: %v", b)
+	}
+
 	dev := f.Hosts[2]
+	if dev.ConfigBehind != nil {
+		t.Errorf("devbox config behind: %v", *dev.ConfigBehind)
+	}
 	if dev.Reachable || dev.LastSeen != 0 || dev.Nixpkgs != nil || dev.Error == "" || dev.Behind == nil {
 		t.Errorf("devbox: %+v", dev)
 	}

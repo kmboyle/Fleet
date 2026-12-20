@@ -9,6 +9,10 @@ export type System = {
   configRev?: string
   /** Built from a tree with uncommitted changes. */
   configDirty?: boolean
+  /** The configuration commit's number on its branch (git rev-list --count). */
+  configRevCount?: number
+  /** The configuration commit's time, unix seconds. */
+  configCommitted?: number
 }
 
 export type Generation = System & {
@@ -79,6 +83,9 @@ export type FleetHost = {
   uptimeSec?: number
   configRev?: string
   configDirty?: boolean
+  /** Commits behind fleet.config; absent when unknown. */
+  configBehind?: number
+  configCommitted?: number
   generation?: number
   generationCreated?: number
   generations: number
@@ -90,7 +97,16 @@ export type FleetHost = {
   behind: ('fleet' | 'lock')[]
 }
 
-export type Fleet = { hosts: FleetHost[]; newest: Nixpkgs | null; lock: Nixpkgs | null }
+/** A configuration commit, numbered by its place on the branch. */
+export type ConfigCommit = { rev: string; revCount: number; committed?: number; host: string }
+
+export type Fleet = {
+  hosts: FleetHost[]
+  newest: Nixpkgs | null
+  lock: Nixpkgs | null
+  /** The newest configuration commit built or running anywhere. */
+  config: ConfigCommit | null
+}
 
 // Actions (cmd/fleet-agent, internal/action, internal/tailnet).
 
