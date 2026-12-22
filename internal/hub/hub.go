@@ -70,16 +70,39 @@ func New(targets []Target) *Hub {
 	return h
 }
 
-// Run polls every agent now and then once per interval until ctx ends.
+// Retry is how soon an agent that didn't answer is asked again. The wait
+// doubles on each miss, up to the interval. Right after the hub restarts
+// (a switch on its own host restarts the hub and that host's agent
+// together), an agent may still be starting, and the overview shouldn't
+// call it unreachable for a whole interval.
+var Retry = 5 * time.Second
+
+// Run polls every agent now and then once per interval until ctx ends,
+// sooner (see Retry) after a failed poll.
 func (h *Hub) Run(ctx context.Context, interval time.Duration) {
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
+	var wg sync.WaitGroup
+	for _, t := range h.Targets {
+		wg.Go(func() { h.follow(ctx, t, interval) })
+	}
+	wg.Wait()
+}
+
+func (h *Hub) follow(ctx context.Context, t Target, interval time.Duration) {
+	retry := Retry
 	for {
-		h.PollAll(ctx)
+		next := interval
+		if !h.poll(ctx, t) {
+			next = min(retry, interval)
+			retry *= 2
+		} else {
+			retry = Retry
+		}
+		timer := time.NewTimer(next)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-tick.C:
+		case <-timer.C:
 		}
 	}
 }
@@ -93,8 +116,9 @@ func (h *Hub) PollAll(ctx context.Context) {
 }
 
 // poll asks one agent for its host, inputs, upgrade status and builds. Each answer
-// replaces the last only when it arrives intact.
-func (h *Hub) poll(ctx context.Context, t Target) {
+// replaces the last only when it arrives intact. It reports whether all of
+// them did.
+func (h *Hub) poll(ctx context.Context, t Target) bool {
 	var (
 		host    nixos.Host
 		inputs  []flakelock.Input
@@ -118,7 +142,7 @@ func (h *Hub) poll(ctx context.Context, t Target) {
 	s.Err = ""
 	if hostErr != nil {
 		s.Err = hostErr.Error()
-		return
+		return false
 	}
 	s.Host, s.LastSeen = &host, time.Now()
 	if inErr == nil {
@@ -132,7 +156,9 @@ func (h *Hub) poll(ctx context.Context, t Target) {
 	}
 	if err := errors.Join(inErr, upErr, buErr); err != nil {
 		s.Err = err.Error()
+		return false
 	}
+	return true
 }
 
 func (h *Hub) get(ctx context.Context, url string, v any) error {

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,5 +150,40 @@ func TestParseTarget(t *testing.T) {
 		if _, err := ParseTarget(bad); err == nil {
 			t.Errorf("%q: want an error", bad)
 		}
+	}
+}
+
+// An agent that isn't up yet when the hub starts is asked again within
+// Retry, not a whole interval later.
+func TestRunRetriesSoon(t *testing.T) {
+	defer func(r time.Duration) { Retry = r }(Retry)
+	Retry = 20 * time.Millisecond
+
+	files := http.FileServer(http.Dir("testdata/fortress"))
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/host" && calls.Add(1) == 1 {
+			http.Error(w, "starting", http.StatusBadGateway)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	h := New([]Target{{Name: "fortress", URL: srv.URL}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.Run(ctx, time.Hour); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if s := h.Snapshots()["fortress"]; s.Host != nil && s.Err == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still failed after %d calls: %+v", calls.Load(), h.Snapshots()["fortress"])
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

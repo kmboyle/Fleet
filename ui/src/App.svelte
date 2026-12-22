@@ -2,6 +2,7 @@
   import { getFleet, type Fleet } from './lib/api'
   import FleetView from './lib/FleetView.svelte'
   import HostView from './lib/HostView.svelte'
+  import { outdated } from './lib/version'
 
   // Served by the hub: a fleet overview, and #/hosts/{name} for one host
   // through its proxy. Served by an agent: that host alone.
@@ -33,11 +34,32 @@
     return () => clearInterval(t)
   })
 
+  // A tab left open across a deploy of the hub (or agent) still runs the
+  // old UI; offer the new one. Checked every minute and when the tab comes
+  // back into view.
+  let stale = $state(false)
+  async function checkVersion() {
+    if (stale || document.hidden) return
+    stale = await outdated().catch(() => false)
+  }
+  $effect(() => {
+    const t = setInterval(checkVersion, 60_000)
+    return () => clearInterval(t)
+  })
+
   const hostName = $derived(hash.match(/^#\/hosts\/([^/]+)$/)?.[1])
   const fleetHost = $derived(fleet?.hosts.find((h) => h.name === hostName))
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
+<svelte:document onvisibilitychange={checkVersion} />
+
+{#if stale}
+  <div class="stale" role="status">
+    Fleet was updated since this page loaded.
+    <button onclick={() => location.reload()}>Reload</button>
+  </div>
+{/if}
 
 {#if mode === 'agent'}
   <HostView />
@@ -79,5 +101,19 @@
   }
   .error {
     color: var(--remove);
+  }
+  .stale {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    justify-content: center;
+    padding: 0.5rem 1rem;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9rem;
   }
 </style>

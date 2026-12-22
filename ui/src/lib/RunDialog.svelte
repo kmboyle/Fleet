@@ -95,29 +95,43 @@
     return m ?? ''
   }
 
-  // The journal since the start. EventSource reconnects by itself (an
-  // upgrade or a switch can restart the agent) and replays from `since`,
-  // so lines are deduplicated by cursor.
+  // The journal since the start, replayed from `since` on every connect,
+  // so lines are deduplicated by cursor. EventSource retries a dropped
+  // stream by itself (the hub restarting), but gives up on one refused
+  // with an error status: the hub's 502 while the agent restarts during
+  // an upgrade or a switch. While the run goes on, connect again.
   $effect(() => {
     if (!started) return
     const seen = new Set<string>()
-    const es = new EventSource(job.api.logURL(started.unit, started.started))
-    es.onopen = () => (streaming = true)
-    es.onerror = () => (streaming = false)
-    es.onmessage = (ev) => {
-      const e: LogEntry = JSON.parse(ev.data)
-      if (seen.has(e.__CURSOR)) return
-      seen.add(e.__CURSOR)
-      const stick = !!logBox && logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24
-      lines.push({
-        cursor: e.__CURSOR,
-        time: new Date(Number(e.__REALTIME_TIMESTAMP) / 1000).toLocaleTimeString(),
-        text: message(e.MESSAGE),
-        priority: Number(e.PRIORITY ?? 6),
-      })
-      if (stick) requestAnimationFrame(() => logBox?.scrollTo({ top: logBox.scrollHeight }))
+    const url = job.api.logURL(started.unit, started.started)
+    let es: EventSource | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
+    function connect() {
+      const s = (es = new EventSource(url))
+      s.onopen = () => (streaming = true)
+      s.onerror = () => {
+        streaming = false
+        if (s.readyState === EventSource.CLOSED && phase === 'running') retry = setTimeout(connect, 3000)
+      }
+      s.onmessage = (ev) => {
+        const e: LogEntry = JSON.parse(ev.data)
+        if (seen.has(e.__CURSOR)) return
+        seen.add(e.__CURSOR)
+        const stick = !!logBox && logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24
+        lines.push({
+          cursor: e.__CURSOR,
+          time: new Date(Number(e.__REALTIME_TIMESTAMP) / 1000).toLocaleTimeString(),
+          text: message(e.MESSAGE),
+          priority: Number(e.PRIORITY ?? 6),
+        })
+        if (stick) requestAnimationFrame(() => logBox?.scrollTo({ top: logBox.scrollHeight }))
+      }
     }
-    return () => es.close()
+    connect()
+    return () => {
+      clearTimeout(retry)
+      es?.close()
+    }
   })
 
   // The unit's state says when the run ends; the log alone can't (where PID
@@ -282,6 +296,7 @@
       {/each}
     </div>
     <p class="muted small">
+      {#if phase === 'running' && lines.length && !streaming}Log disconnected, reconnecting… {/if}
       {phase === 'running' ? 'Closing this leaves it running on the host.' : ''}
     </p>
     {#if phase === 'done' && job.then}
