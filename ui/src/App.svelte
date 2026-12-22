@@ -34,6 +34,7 @@
   })
 
   const hostName = $derived(hash.match(/^#\/hosts\/([^/]+)$/)?.[1])
+  const fleetHost = $derived(fleet?.hosts.find((h) => h.name === hostName))
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
@@ -42,7 +43,7 @@
   <HostView />
 {:else if mode === 'hub' && hostName}
   {#key hostName}
-    <HostView base="/api/hosts/{hostName}">
+    <HostView base="/api/hosts/{hostName}" behind={fleetHost} newest={fleet?.config}>
       {#snippet nav()}
         <a class="back" href="#/">← Fleet</a>
       {/snippet}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { agent, whoami, type Action, type Actions, type Build, type Diff, type Host, type Input } from './api'
+  import { agent, whoami, type Action, type Actions, type Build, type ConfigCommit, type Diff, type FleetHost, type Host, type Input } from './api'
   import DiffView from './DiffView.svelte'
   import { age, ago, date, days, duration } from './format'
   import Inputs from './Inputs.svelte'
@@ -8,8 +8,15 @@
   import Timeline, { type Selection } from './Timeline.svelte'
 
   // base: where the agent's API is; nav: a way back to the fleet, through
-  // the hub.
-  let { base = '', nav }: { base?: string; nav?: Snippet } = $props()
+  // the hub. Through the hub, behind is this host's entry in /api/fleet and
+  // newest the fleet's newest configuration commit: the agent alone can't
+  // know how many commits it is behind.
+  let {
+    base = '',
+    nav,
+    behind,
+    newest,
+  }: { base?: string; nav?: Snippet; behind?: FleetHost; newest?: ConfigCommit | null } = $props()
   // The parent remounts this view (a #key block) when base changes.
   // svelte-ignore state_referenced_locally
   const api = agent(base)
@@ -77,6 +84,12 @@
       .then((b) => (builds = b))
       .catch(() => builds)
   const latest = $derived(builds[0])
+  // The hub polls every minute; after a deploy from this page its count is
+  // about the previous revision until then, so only trust it for the
+  // revision this page shows.
+  const commitsBehind = $derived(
+    behind?.configBehind && newest && behind.configRev === host?.running.configRev ? behind.configBehind : 0,
+  )
   const short = (rev: string) => rev.slice(0, 7)
 
   function buildHead() {
@@ -198,7 +211,11 @@
           <span>NixOS <b>{host.running.nixosVersion}</b></span>
           <span>kernel <b>{host.running.kernel}</b></span>
           {#if host.running.configRev || host.running.configDirty}
-            <span title={host.running.configRev}>config <b class="mono">{host.running.configRev ? host.running.configRev.slice(0, 7) : '?'}</b>{#if host.running.configDirty}<b class="dirty"> dirty</b>{/if}</span>
+            <span title={host.running.configRev}>config <b class="mono">{host.running.configRev ? host.running.configRev.slice(0, 7) : '?'}</b>{#if host.running.configDirty}<b class="dirty"> dirty</b>{/if}{#if commitsBehind && newest}<b
+                  class="dirty"
+                  title="{short(newest.rev)}, built or running on {newest.host}, is {commitsBehind} commit{commitsBehind === 1 ? '' : 's'} newer"
+                  >, {commitsBehind} commit{commitsBehind === 1 ? '' : 's'} behind</b
+              >{/if}</span>
           {/if}
           <span>up <b>{duration(host.uptimeSec)}</b></span>
           <span><b>{host.generations.length}</b> generations kept</span>
