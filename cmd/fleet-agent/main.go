@@ -3,6 +3,7 @@
 //
 //	fleet-agent [-addr localhost:8087] [-flake-lock path] [-cache-dir dir] [-ui dir]
 //	            [-actions file] [-rollback] [-deploy-dir dir] [-operator name ...]
+//	            [-watch unit ...]
 //
 //	GET /api/host                 hostname, running and booted systems, generations
 //	GET /api/sizes                closure size of every generation, and of the booted system
@@ -15,6 +16,7 @@
 //	GET /api/unit?unit=u          an action unit's state (rollbacks' and deploys' too)
 //	GET /api/builds               systems built from the configuration's revisions (needs -deploy-dir)
 //	GET /api/log?unit=u&since=t   an action unit's journal, as server-sent events
+//	GET /api/health               failed units, and the state of the watched ones (-watch)
 //
 // Operators only (-operator: a Tailscale login, machine name or tag):
 //
@@ -45,6 +47,7 @@ import (
 	"github.com/kmboyle/fleet/internal/deploy"
 	"github.com/kmboyle/fleet/internal/diff"
 	"github.com/kmboyle/fleet/internal/flakelock"
+	"github.com/kmboyle/fleet/internal/health"
 	"github.com/kmboyle/fleet/internal/nixos"
 	"github.com/kmboyle/fleet/internal/serve"
 	"github.com/kmboyle/fleet/internal/store"
@@ -68,13 +71,18 @@ func main() {
 		operators = append(operators, s)
 		return nil
 	})
+	var watch []string
+	flag.Func("watch", "a systemd unit to report the state of in /api/health (repeatable)", func(s string) error {
+		watch = append(watch, s)
+		return nil
+	})
 	flag.Parse()
 
 	s := store.New(*cache)
 	if err := s.Prune("/nix/store"); err != nil {
 		log.Print(err)
 	}
-	a := &agent{store: s, flakeLock: *lock, rollback: *rollback, deployDir: *deployDir}
+	a := &agent{store: s, flakeLock: *lock, rollback: *rollback, deployDir: *deployDir, watch: watch}
 	if *actionsFile != "" {
 		var err error
 		if a.actions, err = action.Load(*actionsFile); err != nil {
@@ -96,6 +104,7 @@ func main() {
 	mux.HandleFunc("GET /api/unit", a.unit)
 	mux.HandleFunc("GET /api/log", a.log)
 	mux.HandleFunc("GET /api/builds", a.builds)
+	mux.HandleFunc("GET /api/health", a.health)
 	mux.Handle("POST /api/actions/{name}", ts.Guard(operators, http.HandlerFunc(a.runAction)))
 	mux.Handle("POST /api/rollback/{generation}", ts.Guard(operators, http.HandlerFunc(a.switchTo)))
 	mux.Handle("POST /api/build/{ref}", ts.Guard(operators, http.HandlerFunc(a.build)))
@@ -121,6 +130,16 @@ type agent struct {
 	actions   map[string]action.Action
 	rollback  bool
 	deployDir string
+	watch     []string
+}
+
+func (a *agent) health(w http.ResponseWriter, r *http.Request) {
+	h, err := health.Check(r.Context(), a.watch)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, h)
 }
 
 func (a *agent) host(w http.ResponseWriter, r *http.Request) {

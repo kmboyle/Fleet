@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { agent, whoami, type Action, type Actions, type Build, type ConfigCommit, type Diff, type FleetHost, type Host, type Input } from './api'
+  import { agent, whoami, type Action, type Actions, type Build, type ConfigCommit, type Diff, type FleetHost, type Health, type Host, type Input } from './api'
   import DiffView from './DiffView.svelte'
   import { age, ago, date, days, duration } from './format'
+  import { healthy, stateWord, unitName } from './health'
   import Inputs from './Inputs.svelte'
   import RunDialog, { dangerous, type Job } from './RunDialog.svelte'
   import Timeline, { type Selection } from './Timeline.svelte'
@@ -54,6 +55,20 @@
   // Sizes need a closure walk per generation: slow once, then cached.
   getSizes().then((s) => (sizes = s)).catch(() => {})
   getInputs().then((i) => (inputs = i)).catch(() => {})
+
+  // Service health: failed units and the watched ones, kept current.
+  let health = $state.raw<Health>()
+  const loadHealth = () =>
+    api
+      .getHealth()
+      .then((h) => (health = h))
+      .catch(() => {})
+  loadHealth()
+  $effect(() => {
+    const t = setInterval(loadHealth, 30_000)
+    return () => clearInterval(t)
+  })
+  const unwatchedFailed = $derived(health?.failed.filter((f) => !health!.watched.some((w) => w.unit === f.unit)) ?? [])
 
   // Actions, for operators of whatever serves this page (the hub, or this
   // agent alone).
@@ -222,6 +237,20 @@
           <span>up <b>{duration(host.uptimeSec)}</b></span>
           <span><b>{host.generations.length}</b> generations kept</span>
         </div>
+        {#if health && (health.watched.length || health.failed.length)}
+          <ul class="services" aria-label="Services">
+            {#each [...health.watched, ...unwatchedFailed] as u (u.unit)}
+              <li
+                class:ok={healthy(u)}
+                class:bad={!healthy(u)}
+                title="{u.description ?? u.unit}{u.result && u.result !== 'success' ? ` (last result: ${u.result})` : ''}{u.changed ? `, since ${ago(u.changed)}` : ''}"
+              >
+                <i aria-hidden="true"></i><span class="mono">{unitName(u.unit)}</span>
+                <span class="muted">{stateWord(u)}</span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
         {#if actions?.actions.length || actions?.deploy}
           <div class="actions">
             {#each actions.actions as a (a.name)}
@@ -387,6 +416,35 @@
   .actions button.danger:hover {
     border-color: var(--remove);
     color: var(--remove);
+  }
+  .services {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0.6rem 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.85rem;
+  }
+  .services li {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    background: var(--surface-2);
+  }
+  .services li.bad {
+    background: var(--remove-soft);
+  }
+  .services i {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .services li.bad i {
+    background: var(--remove);
   }
   .callout {
     margin: 0;

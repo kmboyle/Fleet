@@ -17,6 +17,7 @@ import (
 
 	"github.com/kmboyle/fleet/internal/deploy"
 	"github.com/kmboyle/fleet/internal/flakelock"
+	"github.com/kmboyle/fleet/internal/health"
 	"github.com/kmboyle/fleet/internal/nixos"
 	"github.com/kmboyle/fleet/internal/upgrade"
 )
@@ -44,6 +45,9 @@ type Snapshot struct {
 	// Builds is the host's finished configuration builds (empty with
 	// deploys off).
 	Builds []deploy.Build
+	// Health is the host's failed and watched units; nil from an agent
+	// without /api/health.
+	Health *health.Health
 	// LastSeen is when /api/host last answered; zero if it never has.
 	LastSeen time.Time
 	// Err is why the latest poll failed; empty when it succeeded.
@@ -124,7 +128,9 @@ func (h *Hub) poll(ctx context.Context, t Target) bool {
 		inputs  []flakelock.Input
 		upg     upgrade.Status
 		builds  []deploy.Build
+		hl      health.Health
 		hostErr error
+		hlErr   error
 		inErr   error
 		upErr   error
 		buErr   error
@@ -134,6 +140,7 @@ func (h *Hub) poll(ctx context.Context, t Target) bool {
 	wg.Go(func() { inErr = h.get(ctx, t.URL+"/api/inputs", &inputs) })
 	wg.Go(func() { upErr = h.get(ctx, t.URL+"/api/upgrade", &upg) })
 	wg.Go(func() { buErr = h.get(ctx, t.URL+"/api/builds", &builds) })
+	wg.Go(func() { hlErr = h.get(ctx, t.URL+"/api/health", &hl) })
 	wg.Wait()
 
 	h.mu.Lock()
@@ -154,12 +161,21 @@ func (h *Hub) poll(ctx context.Context, t Target) bool {
 	if buErr == nil {
 		s.Builds = builds
 	}
-	if err := errors.Join(inErr, upErr, buErr); err != nil {
+	switch {
+	case hlErr == nil:
+		s.Health = &hl
+	case errors.Is(hlErr, errNotFound):
+		// An agent from before /api/health.
+		s.Health, hlErr = nil, nil
+	}
+	if err := errors.Join(inErr, upErr, buErr, hlErr); err != nil {
 		s.Err = err.Error()
 		return false
 	}
 	return true
 }
+
+var errNotFound = errors.New("404 Not Found")
 
 func (h *Hub) get(ctx context.Context, url string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -171,6 +187,9 @@ func (h *Hub) get(ctx context.Context, url string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%s: %w", url, errNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: %s", url, resp.Status)
 	}

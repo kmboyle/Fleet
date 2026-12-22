@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kmboyle/fleet/internal/flakelock"
+	"github.com/kmboyle/fleet/internal/health"
 	"github.com/kmboyle/fleet/internal/upgrade"
 )
 
@@ -80,6 +81,10 @@ type Host struct {
 	KernelChanged bool `json:"kernelChanged"`
 
 	Upgrade *upgrade.Status `json:"upgrade,omitempty"`
+
+	// Health is the host's failed and watched units, as of the last poll
+	// that got them; nil when its agent doesn't report them.
+	Health *health.Health `json:"health,omitempty"`
 
 	// Behind lists what the host's nixpkgs is older than: "fleet" (the
 	// newest running elsewhere) and/or "lock" (the reference lock).
@@ -188,6 +193,7 @@ func fillHost(h *Host, s Snapshot) {
 		h.KernelChanged = n.Booted.Kernel != n.Running.Kernel
 	}
 	h.Upgrade = s.Upgrade
+	h.Health = s.Health
 }
 
 // runningNixpkgs reads "26.11.20261023.3ec6363": the version suffix is

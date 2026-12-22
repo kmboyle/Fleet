@@ -31,6 +31,12 @@ func TestPoll(t *testing.T) {
 	if s.Err != "" || s.Host == nil || s.Upgrade == nil || len(s.Inputs) == 0 {
 		t.Fatalf("poll: %+v", s)
 	}
+	if s.Health == nil || len(s.Health.Failed) != 1 || s.Health.Watched[0].Unit != "blocky.service" {
+		t.Errorf("health: %+v", s.Health)
+	}
+	if f := Summarize(h.Targets, h.Snapshots(), nil); f.Hosts[0].Health != s.Health {
+		t.Errorf("summary health: %+v", f.Hosts[0].Health)
+	}
 	seen := s.LastSeen
 
 	// Offline: the last good answers stay, with the error.
@@ -185,5 +191,23 @@ func TestRunRetriesSoon(t *testing.T) {
 			t.Fatalf("still failed after %d calls: %+v", calls.Load(), h.Snapshots()["fortress"])
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// An agent from before /api/health: no health, and no error for it.
+func TestPollOldAgent(t *testing.T) {
+	files := http.FileServer(http.Dir("testdata/fortress"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/health" {
+			http.NotFound(w, r)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	h := New([]Target{{Name: "fortress", URL: srv.URL}})
+	h.PollAll(context.Background())
+	if s := h.Snapshots()["fortress"]; s.Err != "" || s.Host == nil || s.Health != nil {
+		t.Fatalf("%+v", s)
 	}
 }

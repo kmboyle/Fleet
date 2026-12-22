@@ -1,0 +1,1 @@
+{"failed":[{"unit":"redis.service","description":"Redis Server","loadState":"loaded","activeState":"failed","subState":"failed","result":"exit-code","changed":1797800000}],"watched":[{"unit":"blocky.service","description":"blocky","loadState":"loaded","activeState":"active","subState":"running","result":"success","changed":1797771031}]}

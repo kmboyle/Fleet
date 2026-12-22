@@ -94,8 +94,25 @@ export type FleetHost = {
   rebootPending: boolean
   kernelChanged: boolean
   upgrade?: Upgrade
+  /** Absent when the host's agent predates /api/health. */
+  health?: Health
   behind: ('fleet' | 'lock')[]
 }
+
+// Service health (internal/health).
+
+export type HealthUnit = {
+  unit: string
+  description?: string
+  /** "loaded", or "not-found" for a watched unit the system lacks. */
+  loadState: string
+  activeState: string
+  subState?: string
+  result?: string
+  changed?: number
+}
+
+export type Health = { failed: HealthUnit[]; watched: HealthUnit[] }
 
 /** A configuration commit, numbered by its place on the branch. */
 export type ConfigCommit = { rev: string; revCount: number; committed?: number; host: string }
@@ -211,6 +228,7 @@ export function agent(base = '') {
     runAction: (name: string) => post<Started>(`${base}/api/actions/${encodeURIComponent(name)}`),
     rollback: (generation: number) => post<Started>(`${base}/api/rollback/${generation}`),
     getBuilds: () => get<Build[]>(`${base}/api/builds`),
+    getHealth: () => get<Health>(`${base}/api/health`),
     /** Build the configuration at a full revision, or "head". */
     build: (ref: string) => post<Started>(`${base}/api/build/${ref}`),
     deploy: (rev: string) => post<Started>(`${base}/api/deploy/${rev}`),

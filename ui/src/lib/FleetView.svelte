@@ -1,6 +1,7 @@
 <script lang="ts">
   import { agent, whoami, type Action, type Actions, type Fleet, type FleetHost, type Upgrade } from './api'
   import { ago, duration } from './format'
+  import { healthLine } from './health'
   import RunDialog, { dangerous, type Job } from './RunDialog.svelte'
 
   let { fleet }: { fleet: Fleet } = $props()
@@ -151,6 +152,9 @@
           </p>
         {/if}
         <p class="line small upgrade {u.key}">{u.text}</p>
+        <p class="line small upgrade {healthLine(h.health).key}" title={h.health?.watched.map((w) => w.unit).join(', ')}>
+          {healthLine(h.health).text}
+        </p>
 
         {#if operator && actions[h.name]?.actions.length}
           <div class="actions">

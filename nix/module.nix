@@ -172,6 +172,17 @@ in {
       '';
     };
 
+    watch = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      example = ["blocky.service" "postgresql.service"];
+      description = ''
+        Units whose state the hub shows on this host's card, besides any
+        failed unit. A oneshot service counts as healthy between runs when
+        its last run succeeded.
+      '';
+    };
+
     operators = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -334,7 +345,8 @@ in {
           ]
           ++ lib.optional cfg.rollback "-rollback"
           ++ lib.optionals cfg.deploy.enable ["-deploy-dir" deployDir]
-          ++ lib.concatMap (o: ["-operator" o]) cfg.operators);
+          ++ lib.concatMap (o: ["-operator" o]) cfg.operators
+          ++ lib.concatMap (u: ["-watch" u]) cfg.watch);
         # DynamicUser's name is the unit's, fleet-agent: the polkit rule
         # matches on it.
         DynamicUser = true;
