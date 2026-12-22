@@ -117,6 +117,8 @@ export type UnitState = {
   result?: string
   /** When activeState last changed, unix seconds. */
   changed?: number
+  /** The host's boot ID; a new one means the host rebooted. */
+  boot?: string
 }
 
 export type Action = UnitState & { name: string; description: string; unit: string }
@@ -151,7 +153,7 @@ export type WhoAmI = {
 }
 
 /** A start job systemd accepted. */
-export type Started = { unit: string; started: number }
+export type Started = { unit: string; started: number; boot?: string }
 
 /** One journalctl JSON entry. MESSAGE is a byte array when it isn't UTF-8. */
 export type LogEntry = {

@@ -36,9 +36,11 @@
     ['removed', 'User units removed'],
   ]
 
+  /** Targets that take the host down (or away); the agent's action.shutdown. */
+  const shutdownTarget = /^(reboot|poweroff|halt|kexec|soft-reboot)\.target$/
+
   /** Units that take the host down (or away) when they start. */
-  export const dangerous = (a: Action) =>
-    /^(reboot|poweroff|halt|kexec|soft-reboot)\.target$/.test(a.unit) || /reboot|poweroff|shutdown/.test(a.name)
+  export const dangerous = (a: Action) => shutdownTarget.test(a.unit) || /reboot|poweroff|shutdown/.test(a.name)
 </script>
 
 <script lang="ts">
@@ -53,6 +55,8 @@
   let started = $state.raw<Started>()
   let unit = $state.raw<UnitState>()
   let unreachable = $state(false)
+  /** Seconds from the start until the host answered from a new boot. */
+  let backAfter = $state<number>()
   let streaming = $state(false)
 
   type Line = { cursor: string; time: string; text: string; priority: number }
@@ -123,7 +127,13 @@
         unreachable = false
         unit = s
         const fresh = (s.changed ?? 0) >= at
-        if (fresh && target && s.activeState === 'active') phase = 'done'
+        // A shutdown target never reports itself active: the host goes
+        // down first. Answering from another boot is how it ends.
+        const rebooted = !!started?.boot && !!s.boot && s.boot !== started.boot
+        if (target && rebooted) {
+          backAfter = Math.round(Date.now() / 1000) - at
+          phase = 'done'
+        } else if (fresh && target && s.activeState === 'active') phase = 'done'
         else if (fresh && s.activeState === 'failed') phase = 'failed'
         else if (fresh && s.activeState === 'inactive') phase = s.result === 'success' ? 'done' : 'failed'
       } catch {
@@ -136,14 +146,18 @@
     return () => (stop = true)
   })
 
+  const shutdown = $derived(!!started && shutdownTarget.test(started.unit))
+
   const elapsed = $derived(started && unit?.changed ? Math.max(0, unit.changed - started.started) : 0)
 
   const statusText = $derived.by(() => {
     switch (phase) {
       case 'running':
+        if (unreachable && shutdown) return 'Going down · waiting for the host to come back…'
         if (unreachable) return 'Running · the agent is unreachable, retrying…'
         return `Running · ${unit?.activeState ?? 'queued'}`
       case 'done':
+        if (backAfter !== undefined) return `Back up after ${backAfter}s, on a new boot`
         return started?.unit.endsWith('.target') ? `${started.unit} reached` : `Finished in ${elapsed}s`
       case 'failed':
         return `Failed (${unit?.result ?? unit?.activeState})`

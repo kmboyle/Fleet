@@ -356,7 +356,7 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request, unit string) {
 		who += " for " + via
 	}
 	log.Printf("start %s: %s", unit, who)
-	started := time.Now().Unix()
+	started, boot := time.Now().Unix(), action.BootID()
 	if err := action.Start(r.Context(), unit); err != nil {
 		// Only operators get here, and systemd's reason is what they need.
 		log.Print(err)
@@ -365,7 +365,7 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request, unit string) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(map[string]any{"unit": unit, "started": started})
+	json.NewEncoder(w).Encode(map[string]any{"unit": unit, "started": started, "boot": boot})
 }
 
 // unit reports the state of a unit Fleet may start, for following a run

@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -47,10 +48,20 @@ func SwitchUnit(generation int) string {
 	return "fleet-switch@" + strconv.Itoa(generation) + ".service"
 }
 
+// shutdown matches the targets that take the host down, as the UI's
+// dangerous() does.
+var shutdown = regexp.MustCompile(`^(reboot|poweroff|halt|kexec|soft-reboot)\.target$`)
+
 // Start queues a start job and returns without waiting for it: an upgrade
-// takes minutes, and a reboot never comes back.
+// takes minutes, and a reboot never comes back. A shutdown target is
+// started the way `systemctl reboot` starts it, so a later job can't
+// cancel it halfway down.
 func Start(ctx context.Context, unit string) error {
-	out, err := exec.CommandContext(ctx, "systemctl", "start", "--no-block", "--no-ask-password", unit).CombinedOutput()
+	args := []string{"start", "--no-block", "--no-ask-password"}
+	if shutdown.MatchString(unit) {
+		args = append(args, "--job-mode=replace-irreversibly")
+	}
+	out, err := exec.CommandContext(ctx, "systemctl", append(args, unit)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("systemctl start %s: %w: %s", unit, err, bytes.TrimSpace(out))
 	}
@@ -65,6 +76,22 @@ type State struct {
 	// Changed is when ActiveState last changed, in unix seconds, so a
 	// caller can tell a run it started from the one before.
 	Changed int64 `json:"changed,omitempty"`
+	// Boot is the host's boot ID. A reboot target never reports itself
+	// active (the host goes down first), so a new boot ID is how a caller
+	// knows it went through.
+	Boot string `json:"boot,omitempty"`
+}
+
+// BootIDPath is the kernel's ID of the current boot; a variable for tests.
+var BootIDPath = "/proc/sys/kernel/random/boot_id"
+
+// BootID is the current boot's ID, or "" if the kernel won't say.
+func BootID() string {
+	b, err := os.ReadFile(BootIDPath)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func Status(ctx context.Context, unit string) (State, error) {
@@ -73,7 +100,7 @@ func Status(ctx context.Context, unit string) (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("systemctl show %s: %w", unit, err)
 	}
-	var s State
+	s := State{Boot: BootID()}
 	for line := range strings.Lines(string(out)) {
 		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
 		switch k {

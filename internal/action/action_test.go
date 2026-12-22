@@ -1,6 +1,10 @@
 package action
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestParseRealtime(t *testing.T) {
 	for _, c := range []struct {
@@ -14,6 +18,32 @@ func TestParseRealtime(t *testing.T) {
 	} {
 		if got := parseRealtime([]byte(c.in)); got != c.want {
 			t.Errorf("parseRealtime(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
+func TestBootID(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "boot_id")
+	os.WriteFile(p, []byte("0360d3a9-ffa1-4940-856a-f15328baeb48\n"), 0o644)
+	defer func(old string) { BootIDPath = old }(BootIDPath)
+	BootIDPath = p
+	if got := BootID(); got != "0360d3a9-ffa1-4940-856a-f15328baeb48" {
+		t.Errorf("BootID() = %q", got)
+	}
+	BootIDPath = filepath.Join(t.TempDir(), "missing")
+	if got := BootID(); got != "" {
+		t.Errorf("BootID() without the file = %q", got)
+	}
+}
+
+func TestShutdownTargets(t *testing.T) {
+	for unit, want := range map[string]bool{
+		"reboot.target": true, "poweroff.target": true, "kexec.target": true,
+		"soft-reboot.target": true, "nixos-upgrade.service": false,
+		"reboot.service": false, "multi-user.target": false,
+	} {
+		if got := shutdown.MatchString(unit); got != want {
+			t.Errorf("shutdown(%s) = %v", unit, got)
 		}
 	}
 }
