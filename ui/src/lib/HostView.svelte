@@ -122,6 +122,7 @@
       activation: b.activation,
       api,
       start: () => api.deploy(b.rev),
+      landed: async () => (await api.getHost()).running.path === b.path,
       ondone: () => {
         loadHost()
         loadBuilds()
@@ -155,6 +156,7 @@
       diff: getDiff('running', String(n)),
       api,
       start: () => api.rollback(n),
+      landed: async () => (await api.getHost()).generations.some((g) => g.running && g.number === n),
       ondone: loadHost,
     }
   }

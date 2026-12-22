@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/kmboyle/fleet/internal/action"
@@ -8,18 +9,19 @@ import (
 
 func TestKnown(t *testing.T) {
 	a := &agent{actions: map[string]action.Action{"upgrade": {Unit: "nixos-upgrade.service"}}}
-	if !a.known("nixos-upgrade.service") || a.known("sshd.service") || a.known("fleet-switch@3.service") {
-		t.Fatal("without rollback: only declared units")
-	}
-	a.rollback = true
+	// Rollback and deploy are off: their units are readable anyway.
 	for unit, want := range map[string]bool{
-		"fleet-switch@3.service":     true,
-		"fleet-switch@142.service":   true,
-		"fleet-switch@-1.service":    false,
-		"fleet-switch@03.service":    false,
-		"fleet-switch@3.service.bak": false,
-		"fleet-switch@x.service":     false,
-		"sshd.service":               false,
+		"nixos-upgrade.service":                                true,
+		"fleet-build@head.service":                             true,
+		"fleet-deploy@" + strings.Repeat("a", 40) + ".service": true,
+		"fleet-deploy@head.service":                            false,
+		"fleet-switch@3.service":                               true,
+		"fleet-switch@142.service":                             true,
+		"fleet-switch@-1.service":                              false,
+		"fleet-switch@03.service":                              false,
+		"fleet-switch@3.service.bak":                           false,
+		"fleet-switch@x.service":                               false,
+		"sshd.service":                                         false,
 	} {
 		if got := a.known(unit); got != want {
 			t.Errorf("known(%q) = %v, want %v", unit, got, want)

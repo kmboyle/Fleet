@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { Action, Activation, Diff, LogEntry, Started, UnitState, agent } from './api'
+  import { HttpError, type Action, type Activation, type Diff, type LogEntry, type Started, type UnitState, type agent } from './api'
 
   /** Something to start on a host: an action, or a switch to a generation. */
   export type Job = {
@@ -15,6 +15,11 @@
     api: ReturnType<typeof agent>
     start: () => Promise<Started>
     ondone?: () => void
+    /** For a switch: whether the host now runs what the job switched to.
+     *  The dialog asks when the agent stops knowing the job's unit, as an
+     *  agent from before Fleet's units were always readable does once a
+     *  switch has put it in place. */
+    landed?: () => Promise<boolean>
     /** A next step offered once the job succeeds (a build's deploy). */
     then?: { label: string; open: () => void }
   }
@@ -55,6 +60,8 @@
   let started = $state.raw<Started>()
   let unit = $state.raw<UnitState>()
   let unreachable = $state(false)
+  /** The agent stopped knowing the unit; the outcome came from `landed`. */
+  let untracked = $state(false)
   /** Seconds from the start until the host answered from a new boot. */
   let backAfter = $state<number>()
   let streaming = $state(false)
@@ -136,8 +143,14 @@
         } else if (fresh && target && s.activeState === 'active') phase = 'done'
         else if (fresh && s.activeState === 'failed') phase = 'failed'
         else if (fresh && s.activeState === 'inactive') phase = s.result === 'success' ? 'done' : 'failed'
-      } catch {
-        unreachable = true
+      } catch (err) {
+        // A 404 is the agent answering that it doesn't know the unit: the
+        // switch replaced it with one that can't report this run.
+        if (err instanceof HttpError && err.status === 404) {
+          untracked = true
+          unreachable = false
+          phase = (await job.landed?.().catch(() => false)) ? 'done' : 'failed'
+        } else unreachable = true
       }
       if (phase === 'done' || phase === 'failed') job.ondone?.()
       else if (!stop) setTimeout(poll, 2000)
@@ -158,8 +171,10 @@
         return `Running · ${unit?.activeState ?? 'queued'}`
       case 'done':
         if (backAfter !== undefined) return `Back up after ${backAfter}s, on a new boot`
+        if (untracked) return 'Switched · the new system’s agent can’t report this run, so its log ends here'
         return started?.unit.endsWith('.target') ? `${started.unit} reached` : `Finished in ${elapsed}s`
       case 'failed':
+        if (untracked) return 'Failed · the agent can’t report this run, and the host doesn’t run what it switched to'
         return `Failed (${unit?.result ?? unit?.activeState})`
       default:
         return ''

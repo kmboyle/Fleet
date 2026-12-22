@@ -411,17 +411,19 @@ func (a *agent) log(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// known says whether a unit's state and log may be read: declared
+// actions' units and Fleet's own.
 func (a *agent) known(unit string) bool {
 	for _, act := range a.actions {
 		if act.Unit == unit {
 			return true
 		}
 	}
-	if a.deployDir != "" && deploy.Unit(unit) {
+	// Fleet's own units stay readable with their feature off: a switch to
+	// a generation configured without it must still let the hub follow the
+	// run that switched to it. Starting them is gated elsewhere.
+	if deploy.Unit(unit) {
 		return true
-	}
-	if !a.rollback {
-		return false
 	}
 	n, ok := strings.CutPrefix(unit, "fleet-switch@")
 	if !ok {

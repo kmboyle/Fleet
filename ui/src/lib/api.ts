@@ -163,9 +163,19 @@ export type LogEntry = {
   PRIORITY?: string
 }
 
+/** A reply that isn't 2xx: the server answered, unlike a network error. */
+export class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(path)
-  if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`)
+  if (!r.ok) throw new HttpError(`${path}: ${r.status} ${await r.text()}`, r.status)
   return r.json()
 }
 
