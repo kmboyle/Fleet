@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -43,6 +44,12 @@ func Load(path string) (map[string]Action, error) {
 	return actions, nil
 }
 
+// killed reports whether a command ended by a signal rather than an exit.
+func killed(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && !ee.Exited()
+}
+
 // SwitchUnit is the module's unit that switches to a generation.
 func SwitchUnit(generation int) string {
 	return "fleet-switch@" + strconv.Itoa(generation) + ".service"
@@ -62,6 +69,10 @@ func Start(ctx context.Context, unit string) error {
 		args = append(args, "--job-mode=replace-irreversibly")
 	}
 	out, err := exec.CommandContext(ctx, "systemctl", append(args, unit)...).CombinedOutput()
+	if err != nil && shutdown.MatchString(unit) && killed(err) {
+		// The shutdown it queued is stopping the agent, systemctl with it.
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("systemctl start %s: %w: %s", unit, err, bytes.TrimSpace(out))
 	}

@@ -46,6 +46,7 @@ import (
 	"github.com/kmboyle/fleet/internal/diff"
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/nixos"
+	"github.com/kmboyle/fleet/internal/serve"
 	"github.com/kmboyle/fleet/internal/store"
 	"github.com/kmboyle/fleet/internal/tailnet"
 	"github.com/kmboyle/fleet/internal/upgrade"
@@ -108,7 +109,10 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("listening on http://%s", ln.Addr())
-	log.Fatal(http.Serve(ln, mux))
+	if err := serve.Serve(ln, mux); err != nil {
+		log.Fatal(err)
+	}
+	log.Print("stopped")
 }
 
 type agent struct {

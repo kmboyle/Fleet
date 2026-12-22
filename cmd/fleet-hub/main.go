@@ -32,6 +32,7 @@ import (
 
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/hub"
+	"github.com/kmboyle/fleet/internal/serve"
 	"github.com/kmboyle/fleet/internal/tailnet"
 )
 
@@ -112,7 +113,10 @@ func main() {
 	}
 	log.Printf("listening on http://%s, polling %d agents every %s", ln.Addr(), len(targets), *interval)
 	go h.Run(context.Background(), *interval)
-	log.Fatal(http.Serve(ln, mux))
+	if err := serve.Serve(ln, mux); err != nil {
+		log.Fatal(err)
+	}
+	log.Print("stopped")
 }
 
 // readLock reads the reference flake.lock on every request, so a pull of

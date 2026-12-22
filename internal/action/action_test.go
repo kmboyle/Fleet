@@ -2,6 +2,7 @@ package action
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -45,5 +46,15 @@ func TestShutdownTargets(t *testing.T) {
 		if got := shutdown.MatchString(unit); got != want {
 			t.Errorf("shutdown(%s) = %v", unit, got)
 		}
+	}
+}
+
+func TestKilled(t *testing.T) {
+	err := exec.Command("sh", "-c", "kill -TERM $$").Run()
+	if !killed(err) {
+		t.Errorf("killed(%v) = false", err)
+	}
+	if err := exec.Command("false").Run(); killed(err) {
+		t.Errorf("killed(%v) = true for an exit", err)
 	}
 }
