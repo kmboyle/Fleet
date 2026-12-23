@@ -70,6 +70,23 @@ services.fleet-hub = {
 };
 ```
 
+**Alerts.** With an ntfy topic, the hub sends a phone notification when a
+host stops answering, a unit fails or a watched unit is down, once the
+problem has lasted `after` (3 minutes; units restarting in a switch don't
+count), and again when it clears. It remembers what it announced in
+`/var/lib/fleet-hub`, so a restart doesn't repeat an alert.
+
+```nix
+services.fleet-hub.alerts = {
+  ntfyUrlFile = config.sops.secrets.fleet-ntfy-url.path; # https://ntfy.sh/<long random topic>
+  click = "http://100.64.0.1:8088";                      # opened when tapped
+};
+```
+
+On ntfy.sh the topic name is the only protection, so keep it in a secret.
+Alerts need the internet, which lifts `networks` for the hub; the firewall
+still decides who can connect to it.
+
 A host is **behind** when its running nixpkgs is older than the newest
 running elsewhere in the fleet, or than the hub's `-flake-lock`. Hosts only
 report nixpkgs' short revision and its date (from `nixos-version`), so the

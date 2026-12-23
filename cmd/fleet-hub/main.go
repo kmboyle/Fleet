@@ -2,6 +2,7 @@
 //
 //	fleet-hub -host name=url [-host name=url ...] [-addr localhost:8088]
 //	          [-flake-lock path] [-interval 1m] [-ui dir] [-operator name ...]
+//	          [-ntfy-url-file path [-alert-after 3m] [-alert-state path] [-alert-click url]]
 //
 //	GET  /api/fleet               every host: reachable, generation, nixpkgs,
 //	                              reboot pending, last upgrade, behind
@@ -9,6 +10,10 @@
 //	GET  /api/hosts/{name}/api/…  proxied to that host's agent
 //	POST /api/hosts/{name}/api/…  proxied too, for operators only (-operator: a
 //	                              Tailscale login, machine name or tag)
+//
+// With -ntfy-url-file, the hub also sends alerts to that ntfy topic: a
+// host not answering, a failed unit, a watched unit down, once each has
+// lasted -alert-after, and again when it clears.
 //
 // The agent sees the hub as the caller, so it has to list the hub (or its
 // owner) among its own operators. The hub names the operator it acted for
@@ -28,8 +33,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/kmboyle/fleet/internal/alert"
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/hub"
 	"github.com/kmboyle/fleet/internal/serve"
@@ -64,6 +71,10 @@ func main() {
 		operators = append(operators, s)
 		return nil
 	})
+	ntfyFile := flag.String("ntfy-url-file", "", "file holding the ntfy topic URL to send alerts to (https://ntfy.sh/<topic>); empty: no alerts")
+	alertAfter := flag.Duration("alert-after", 3*time.Minute, "how long a problem lasts before it's announced")
+	alertState := flag.String("alert-state", "", "file to remember announced problems in, across restarts")
+	alertClick := flag.String("alert-click", "", "URL to open when an alert is tapped (the hub's page)")
 	flag.Parse()
 	if len(targets) == 0 {
 		log.Fatal("no agents: pass -host name=url")
@@ -113,6 +124,25 @@ func main() {
 	}
 	log.Printf("listening on http://%s, polling %d agents every %s", ln.Addr(), len(targets), *interval)
 	go h.Run(context.Background(), *interval)
+	if *ntfyFile != "" {
+		b, err := os.ReadFile(*ntfyFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		topic := strings.TrimSpace(string(b))
+		if u, err := url.Parse(topic); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			log.Fatalf("%s: want a topic URL like https://ntfy.sh/<topic>", *ntfyFile)
+		}
+		tr := &alert.Tracker{After: *alertAfter, Path: *alertState}
+		if err := tr.Load(); err != nil {
+			log.Fatalf("alert state: %v", err)
+		}
+		n := alert.Ntfy{URL: topic, Click: *alertClick, Client: &http.Client{Timeout: 20 * time.Second}}
+		// A host is unreachable once it has missed about two polls.
+		stale := 2**interval + 30*time.Second
+		log.Printf("alerts on, after %s", *alertAfter) // never log the topic: it's the secret
+		go alert.Watch(context.Background(), h, tr, n, 30*time.Second, stale, log.Printf)
+	}
 	if err := serve.Serve(ln, mux); err != nil {
 		log.Fatal(err)
 	}

@@ -6,6 +6,7 @@ self: {
   ...
 }: let
   cfg = config.services.fleet-hub;
+  alerts = cfg.alerts.ntfyUrlFile != null;
 in {
   options.services.fleet-hub = {
     enable = lib.mkEnableOption "the Fleet hub";
@@ -83,6 +84,43 @@ in {
       '';
     };
 
+    alerts = {
+      ntfyUrlFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/run/secrets/fleet-ntfy-url";
+        description = ''
+          A file holding the ntfy topic URL to send alerts to, such as
+          `https://ntfy.sh/<long random topic>`. On ntfy.sh anyone who
+          knows the topic can read it, so keep it secret (not a store
+          path). The hub reads it through systemd's LoadCredential. Null:
+          no alerts.
+
+          Alerts need the internet, so this lifts
+          {option}`services.fleet-hub.networks` for the hub: the firewall
+          ({option}`services.fleet-hub.firewallInterfaces`) still decides
+          who can connect to it.
+        '';
+      };
+
+      after = lib.mkOption {
+        type = lib.types.str;
+        default = "3m";
+        description = ''
+          How long a problem (host not answering, failed unit, watched
+          unit down) lasts before it's announced, as a Go duration. Short
+          blips, like units restarting in a switch, aren't.
+        '';
+      };
+
+      click = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "http://100.64.0.1:8088";
+        description = "URL to open when an alert is tapped: the hub's page.";
+      };
+    };
+
     firewallInterfaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -114,7 +152,18 @@ in {
           ]
           ++ lib.concatLists (lib.mapAttrsToList (name: url: ["-host" "${name}=${url}"]) cfg.hosts)
           ++ lib.optionals (cfg.flakeLock != null) ["-flake-lock" "${cfg.flakeLock}"]
-          ++ lib.concatMap (o: ["-operator" o]) cfg.operators);
+          ++ lib.concatMap (o: ["-operator" o]) cfg.operators
+          ++ lib.optionals alerts [
+            "-ntfy-url-file"
+            "%d/ntfy-url"
+            "-alert-after"
+            cfg.alerts.after
+            "-alert-state"
+            "/var/lib/fleet-hub/alerts.json"
+          ]
+          ++ lib.optionals (alerts && cfg.alerts.click != null) ["-alert-click" cfg.alerts.click]);
+        LoadCredential = lib.mkIf alerts ["ntfy-url:${cfg.alerts.ntfyUrlFile}"];
+        StateDirectory = lib.mkIf alerts "fleet-hub";
         DynamicUser = true;
         Restart = "on-failure";
 
@@ -135,7 +184,7 @@ in {
         NoNewPrivileges = true;
         CapabilityBoundingSet = "";
         IPAddressDeny = "any";
-        IPAddressAllow = ["localhost"] ++ cfg.networks;
+        IPAddressAllow = ["localhost"] ++ cfg.networks ++ lib.optional alerts "any";
         # AF_UNIX: name resolution through nscd/resolved.
         RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];
         SystemCallArchitectures = "native";
