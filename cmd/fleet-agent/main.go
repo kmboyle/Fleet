@@ -3,7 +3,7 @@
 //
 //	fleet-agent [-addr localhost:8087] [-flake-lock path] [-cache-dir dir] [-ui dir]
 //	            [-actions file] [-rollback] [-deploy-dir dir] [-operator name ...]
-//	            [-watch unit ...]
+//	            [-watch unit ...] [-blocky http://127.0.0.1:4000]
 //
 //	GET /api/host                 hostname, running and booted systems, generations
 //	GET /api/sizes                closure size of every generation, and of the booted system
@@ -17,6 +17,7 @@
 //	GET /api/builds               systems built from the configuration's revisions (needs -deploy-dir)
 //	GET /api/log?unit=u&since=t   an action unit's journal, as server-sent events
 //	GET /api/health               failed units, and the state of the watched ones (-watch)
+//	GET /api/blocky               whether blocky's DNS blocking is on (needs -blocky)
 //
 // Operators only (-operator: a Tailscale login, machine name or tag):
 //
@@ -24,6 +25,8 @@
 //	POST /api/rollback/{generation}   switch to that generation (needs -rollback)
 //	POST /api/build/{ref}             build the configuration at a revision, or "head" (needs -deploy-dir)
 //	POST /api/deploy/{rev}            switch to that revision's build (needs -deploy-dir)
+//	POST /api/blocky/pause?minutes=5  turn DNS blocking off for 1–60 minutes (needs -blocky)
+//	POST /api/blocky/resume           turn it back on now (needs -blocky)
 package main
 
 import (
@@ -44,6 +47,7 @@ import (
 	"time"
 
 	"github.com/kmboyle/fleet/internal/action"
+	"github.com/kmboyle/fleet/internal/blocky"
 	"github.com/kmboyle/fleet/internal/deploy"
 	"github.com/kmboyle/fleet/internal/diff"
 	"github.com/kmboyle/fleet/internal/flakelock"
@@ -65,6 +69,7 @@ func main() {
 	actionsFile := flag.String("actions", "", "the actions this host allows, as JSON (from the NixOS module)")
 	rollback := flag.Bool("rollback", false, "allow switching generations through fleet-switch@")
 	deployDir := flag.String("deploy-dir", "", "where fleet-build@ leaves its builds; allows building and deploying them (empty: off)")
+	blockyURL := flag.String("blocky", "", "blocky's HTTP API, to show and pause DNS blocking (empty: off)")
 	socket := flag.String("tailscale-socket", tailnet.DefaultSocket, "tailscaled's socket, to tell who is calling")
 	var operators []string
 	flag.Func("operator", "a Tailscale login, machine name or tag that may run actions (repeatable)", func(s string) error {
@@ -83,6 +88,9 @@ func main() {
 		log.Print(err)
 	}
 	a := &agent{store: s, flakeLock: *lock, rollback: *rollback, deployDir: *deployDir, watch: watch}
+	if *blockyURL != "" {
+		a.blocky = blocky.New(*blockyURL)
+	}
 	if *actionsFile != "" {
 		var err error
 		if a.actions, err = action.Load(*actionsFile); err != nil {
@@ -105,10 +113,13 @@ func main() {
 	mux.HandleFunc("GET /api/log", a.log)
 	mux.HandleFunc("GET /api/builds", a.builds)
 	mux.HandleFunc("GET /api/health", a.health)
+	mux.HandleFunc("GET /api/blocky", a.blockyStatus)
 	mux.Handle("POST /api/actions/{name}", ts.Guard(operators, http.HandlerFunc(a.runAction)))
 	mux.Handle("POST /api/rollback/{generation}", ts.Guard(operators, http.HandlerFunc(a.switchTo)))
 	mux.Handle("POST /api/build/{ref}", ts.Guard(operators, http.HandlerFunc(a.build)))
 	mux.Handle("POST /api/deploy/{rev}", ts.Guard(operators, http.HandlerFunc(a.deploy)))
+	mux.Handle("POST /api/blocky/pause", ts.Guard(operators, http.HandlerFunc(a.blockyPause)))
+	mux.Handle("POST /api/blocky/resume", ts.Guard(operators, http.HandlerFunc(a.blockyResume)))
 	if *ui != "" {
 		mux.Handle("/", http.FileServer(http.Dir(*ui)))
 	}
@@ -131,6 +142,56 @@ type agent struct {
 	rollback  bool
 	deployDir string
 	watch     []string
+	blocky    *blocky.Client
+}
+
+func (a *agent) blockyStatus(w http.ResponseWriter, r *http.Request) {
+	if a.blocky == nil {
+		http.Error(w, "no blocky on this host", http.StatusNotFound)
+		return
+	}
+	s, err := a.blocky.Status(r.Context())
+	if err != nil {
+		// Blocky down is worth saying as it is: the page shows it.
+		log.Print(err)
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	reply(w, s)
+}
+
+func (a *agent) blockyPause(w http.ResponseWriter, r *http.Request) {
+	if a.blocky == nil {
+		http.Error(w, "no blocky on this host", http.StatusNotFound)
+		return
+	}
+	m, err := strconv.Atoi(r.URL.Query().Get("minutes"))
+	d := time.Duration(m) * time.Minute
+	if err != nil || d < blocky.MinPause || d > blocky.MaxPause {
+		http.Error(w, fmt.Sprintf("minutes must be %d to %d", int(blocky.MinPause.Minutes()), int(blocky.MaxPause.Minutes())), http.StatusBadRequest)
+		return
+	}
+	log.Printf("pause DNS blocking for %v: %s", d, caller(r))
+	a.blockyDo(w, r, func() error { return a.blocky.Pause(r.Context(), d) })
+}
+
+func (a *agent) blockyResume(w http.ResponseWriter, r *http.Request) {
+	if a.blocky == nil {
+		http.Error(w, "no blocky on this host", http.StatusNotFound)
+		return
+	}
+	log.Printf("resume DNS blocking: %s", caller(r))
+	a.blockyDo(w, r, func() error { return a.blocky.Resume(r.Context()) })
+}
+
+// blockyDo runs a change and replies with the status after it.
+func (a *agent) blockyDo(w http.ResponseWriter, r *http.Request, change func() error) {
+	if err := change(); err != nil {
+		log.Print(err)
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	a.blockyStatus(w, r)
 }
 
 func (a *agent) health(w http.ResponseWriter, r *http.Request) {
@@ -371,14 +432,9 @@ func (a *agent) deploy(w http.ResponseWriter, r *http.Request) {
 	a.start(w, r, deploy.DeployUnit(rev))
 }
 
-// start logs who asked (and, through a hub, on whose behalf: the hub's
-// word, logged and not trusted), then starts the unit.
+// start logs who asked, then starts the unit.
 func (a *agent) start(w http.ResponseWriter, r *http.Request, unit string) {
-	who := tailnet.Caller(r.Context()).String()
-	if via := r.Header.Get("X-Fleet-Operator"); via != "" {
-		who += " for " + via
-	}
-	log.Printf("start %s: %s", unit, who)
+	log.Printf("start %s: %s", unit, caller(r))
 	started, boot := time.Now().Unix(), action.BootID()
 	if err := action.Start(r.Context(), unit); err != nil {
 		// Only operators get here, and systemd's reason is what they need.
@@ -389,6 +445,16 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request, unit string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]any{"unit": unit, "started": started, "boot": boot})
+}
+
+// caller is who asked, and through a hub on whose behalf: the hub's
+// word, logged and not trusted.
+func caller(r *http.Request) string {
+	who := tailnet.Caller(r.Context()).String()
+	if via := r.Header.Get("X-Fleet-Operator"); via != "" {
+		who += " for " + via
+	}
+	return who
 }
 
 // unit reports the state of a unit Fleet may start, for following a run

@@ -183,6 +183,18 @@ in {
       '';
     };
 
+    blocky = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "http://127.0.0.1:4000";
+      description = ''
+        Blocky's HTTP API (its `ports.http`), on this host. The host's page
+        then shows whether DNS blocking is on, and operators can pause it
+        for 1 to 60 minutes; blocky turns it back on by itself. The agent
+        may only reach localhost and `allowFrom`.
+      '';
+    };
+
     operators = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -346,7 +358,8 @@ in {
           ++ lib.optional cfg.rollback "-rollback"
           ++ lib.optionals cfg.deploy.enable ["-deploy-dir" deployDir]
           ++ lib.concatMap (o: ["-operator" o]) cfg.operators
-          ++ lib.concatMap (u: ["-watch" u]) cfg.watch);
+          ++ lib.concatMap (u: ["-watch" u]) cfg.watch
+          ++ lib.optionals (cfg.blocky != null) ["-blocky" cfg.blocky]);
         # DynamicUser's name is the unit's, fleet-agent: the polkit rule
         # matches on it.
         DynamicUser = true;

@@ -114,6 +114,14 @@ export type HealthUnit = {
 
 export type Health = { failed: HealthUnit[]; watched: HealthUnit[] }
 
+/** Blocky's blocking status (internal/blocky). */
+export type Blocky = {
+  enabled: boolean
+  /** Seconds until a pause ends; absent when on, or off with no end. */
+  autoEnableInSec?: number
+  disabledGroups?: string[]
+}
+
 /** A configuration commit, numbered by its place on the branch. */
 export type ConfigCommit = { rev: string; revCount: number; committed?: number; host: string }
 
@@ -229,6 +237,14 @@ export function agent(base = '') {
     rollback: (generation: number) => post<Started>(`${base}/api/rollback/${generation}`),
     getBuilds: () => get<Build[]>(`${base}/api/builds`),
     getHealth: () => get<Health>(`${base}/api/health`),
+    /** Null when the host has no blocky (or its agent predates it). */
+    getBlocky: () =>
+      get<Blocky>(`${base}/api/blocky`).catch((e) => {
+        if (e instanceof HttpError && e.status === 404) return null
+        throw e
+      }),
+    pauseBlocky: (minutes: number) => post<Blocky>(`${base}/api/blocky/pause?minutes=${minutes}`),
+    resumeBlocky: () => post<Blocky>(`${base}/api/blocky/resume`),
     /** Build the configuration at a full revision, or "head". */
     build: (ref: string) => post<Started>(`${base}/api/build/${ref}`),
     deploy: (rev: string) => post<Started>(`${base}/api/deploy/${rev}`),

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import { agent, whoami, type Action, type Actions, type Build, type ConfigCommit, type Diff, type FleetHost, type Health, type Host, type Input } from './api'
+  import BlockyPanel from './BlockyPanel.svelte'
   import DiffView from './DiffView.svelte'
   import { age, ago, date, days, duration } from './format'
   import { healthy, stateWord, unitName } from './health'
@@ -251,6 +252,7 @@
             {/each}
           </ul>
         {/if}
+        <BlockyPanel {api} {operator} />
         {#if actions?.actions.length || actions?.deploy}
           <div class="actions">
             {#each actions.actions as a (a.name)}
