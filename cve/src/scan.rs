@@ -43,12 +43,14 @@ const ALIASES: &[(&str, &str)] = &[
 /// The product names a nixpkgs pname may go by.
 fn names(pname: &str) -> Vec<String> {
     let mut out = vec![normalize(pname)];
-    // "python3.13-requests" is the PyPI package "requests"
+    // "python3.13-requests" is the PyPI package "requests". Only CVEs
+    // that say they're about PyPI's package match it ("pypi:requests",
+    // see feed.rs): a bare "valkey" is the server, not the Python client.
     if let Some((_, pkg)) = pname
         .strip_prefix("python3")
         .and_then(|rest| rest.split_once('-'))
     {
-        out.push(normalize(pkg));
+        out.push(format!("pypi:{}", normalize(pkg)));
     }
     for &(nix, nvd) in ALIASES {
         if out[0] == nix {
@@ -57,6 +59,23 @@ fn names(pname: &str) -> Vec<String> {
     }
     out.dedup();
     out
+}
+
+/// Every product name the packages may go by: what a scan needs from the
+/// index (`Index::load_filtered`).
+pub fn wanted(packages: &[Package]) -> HashSet<String> {
+    packages
+        .iter()
+        .filter(|p| !p.version.is_empty())
+        .flat_map(|p| names(&p.pname))
+        .collect()
+}
+
+/// Whether an advisory names any of `wanted`.
+pub fn relevant(a: &Advisory, wanted: &HashSet<String>) -> bool {
+    a.rules
+        .iter()
+        .any(|r| r.products.iter().any(|p| wanted.contains(p)))
 }
 
 /// Rules by product name, built once per scan.
@@ -139,7 +158,7 @@ mod tests {
           {"version": "6.18.60", "lessThanOrEqual": "6.18.*", "status": "unaffected"}]}]}]}},
       {"cve": {"id": "CVE-2026-12", "published": "2026-04-01T00:00:00", "vulnStatus": "Received",
         "descriptions": [{"lang": "en", "value": "requests bug"}],
-        "affected": [{"affectedData": [{"product": "requests", "packageName": "requests", "versions": [
+        "affected": [{"affectedData": [{"product": "requests", "packageName": "requests", "collectionURL": "https://pypi.org", "versions": [
           {"version": "0", "lessThan": "2.33.0", "status": "affected"}]}]}]}}
     ]}"#;
 
@@ -193,11 +212,35 @@ mod tests {
     }
 
     #[test]
+    fn python_clients_are_not_servers() {
+        const SERVER: &str = r#"{"vulnerabilities": [
+          {"cve": {"id": "CVE-2026-20", "published": "2026-05-01T00:00:00", "vulnStatus": "Received",
+            "descriptions": [{"lang": "en", "value": "valkey server bug"}],
+            "affected": [{"affectedData": [{"product": "valkey", "versions": [
+              {"version": "0", "lessThan": "9.0.9", "status": "affected"}]}]}]}},
+          {"cve": {"id": "CVE-2026-21", "published": "2026-05-01T00:00:00", "vulnStatus": "Analyzed",
+            "descriptions": [{"lang": "en", "value": "valkey-py bug"}],
+            "configurations": [{"nodes": [{"cpeMatch": [
+              {"vulnerable": true, "criteria": "cpe:2.3:a:valkey:valkey:*:*:*:*:*:python:*:*", "versionEndExcluding": "6.2.0"}]}]}]}}
+        ]}"#;
+        let mut index = Index::default();
+        index.apply(read(SERVER.as_bytes()).unwrap());
+        let found = scan(
+            &index,
+            &[pkg("python3.14-valkey", "6.1.1")],
+            &HashSet::new(),
+        );
+        assert_eq!(ids(&found), [("python3.14-valkey", "CVE-2026-21")]);
+        let found = scan(&index, &[pkg("valkey", "9.0.2")], &HashSet::new());
+        assert_eq!(ids(&found), [("valkey", "CVE-2026-20")]);
+    }
+
+    #[test]
     fn aliases() {
         assert_eq!(names("linux"), ["linux", "linux-kernel"]);
         assert_eq!(
             names("python3.13-requests"),
-            ["python3.13-requests", "requests"]
+            ["python3.13-requests", "pypi:requests"]
         );
         assert_eq!(names("curl"), ["curl"]);
     }

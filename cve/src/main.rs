@@ -123,12 +123,16 @@ fn load(a: &Args) -> Result<Index> {
 }
 
 fn scan(a: &Args) -> Result<()> {
-    let index = load(a)?;
     let ignore = match &a.ignore {
         Some(p) => scan::parse_ignore(&std::fs::read_to_string(p)?),
         None => HashSet::new(),
     };
     let packages: Vec<scan::Package> = serde_json::from_reader(io::stdin().lock())?;
+    // Names first, so the index load keeps only what can match.
+    let wanted = scan::wanted(&packages);
+    let path = a.dir.join("index.json.gz");
+    let index = Index::load_filtered(&path, |adv| scan::relevant(adv, &wanted))?
+        .ok_or_else(|| format!("no index at {}; run update", path.display()))?;
     let findings = scan::scan(&index, &packages, &ignore);
     let out = serde_json::json!({ "updated": index.updated, "findings": findings });
     serde_json::to_writer(io::stdout().lock(), &out)?;

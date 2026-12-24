@@ -171,6 +171,8 @@ struct AffectedData {
     package_name: Option<String>,
     #[serde(default)]
     cpes: Vec<String>,
+    #[serde(default, rename = "collectionURL")]
+    collection_url: Option<String>,
     #[serde(default)]
     default_status: Option<String>,
     #[serde(default)]
@@ -203,6 +205,7 @@ fn convert(c: Cve) -> Entry {
             .flat_map(|a| &a.affected_data)
             .filter_map(affected_rule),
     );
+    let rules: Vec<Rule> = rules.into_iter().filter_map(sharpen).collect();
     if rules.is_empty() {
         return Entry::Drop(c.id);
     }
@@ -221,6 +224,21 @@ fn convert(c: Cve) -> Entry {
         summary,
         rules,
     })
+}
+
+/// Drops what says "every version": an affected range open at both ends
+/// ("cpe:…:firefox:*" with no start or end, a CNA's version "*"), and a
+/// rule left with nothing but its default. Old CVEs are full of those, and
+/// they'd match today's packages forever (CVE-2007-2176 matched Firefox
+/// 162). None when nothing bounded is left.
+fn sharpen(mut rule: Rule) -> Option<Rule> {
+    rule.ranges
+        .retain(|r| !(r.affected && r.from.is_none() && r.to.is_none()));
+    let bounded = |r: &Range| r.from.is_some() || r.to.is_some();
+    let affected = rule.ranges.iter().any(|r| r.affected);
+    let default_with_exceptions =
+        rule.default_affected && rule.ranges.iter().any(|r| !r.affected && bounded(r));
+    (affected || default_with_exceptions).then_some(rule)
 }
 
 /// The first primary score of the newest CVSS version, else any.
@@ -295,6 +313,11 @@ fn cpe_rules(configs: &[Configuration]) -> Vec<Rule> {
             continue;
         };
         let f = cpe_fields(&m.criteria);
+        // target_sw "python": a PyPI package (see scan::names)
+        let products = match f.get(10).map(String::as_str) {
+            Some("python") => vec![format!("pypi:{product}")],
+            _ => vec![product],
+        };
         let version = f.get(5).map(String::as_str).unwrap_or("*");
         let update = f.get(6).map(String::as_str).unwrap_or("*");
         let range = match version {
@@ -323,10 +346,10 @@ fn cpe_rules(configs: &[Configuration]) -> Vec<Rule> {
                 }
             }
         };
-        match rules.iter_mut().find(|r| r.products == [product.clone()]) {
+        match rules.iter_mut().find(|r| r.products == products) {
             Some(r) => r.ranges.push(range),
             None => rules.push(Rule {
-                products: vec![product],
+                products,
                 default_affected: false,
                 ranges: vec![range],
             }),
@@ -365,6 +388,14 @@ fn affected_rule(a: &AffectedData) -> Option<Rule> {
         .chain(a.cpes.iter().filter_map(|c| cpe_product(c)))
         .filter(|p| !p.is_empty() && p != "n/a")
         .collect();
+    // A PyPI package (see scan::names): its package name, tagged.
+    if a.collection_url
+        .as_deref()
+        .is_some_and(|u| u.contains("pypi."))
+    {
+        let name = a.package_name.as_deref().unwrap_or(&a.product);
+        products.push(format!("pypi:{}", normalize(name)));
+    }
     products.sort();
     products.dedup();
     if products.is_empty() {
@@ -553,6 +584,42 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn drops_every_version() {
+        let open = |affected| Range {
+            from: None,
+            to: None,
+            affected,
+        };
+        let fixed = Range {
+            from: b("2.0", true),
+            to: None,
+            affected: false,
+        };
+        let rule = |default_affected, ranges| Rule {
+            products: vec!["x".into()],
+            default_affected,
+            ranges,
+        };
+
+        // "cpe:…:firefox:*" alone, or default "affected" and nothing else
+        assert_eq!(sharpen(rule(false, vec![open(true)])), None);
+        assert_eq!(sharpen(rule(true, vec![])), None);
+        assert_eq!(sharpen(rule(true, vec![open(false)])), None);
+        // an open range next to a bounded one: only the open one goes
+        let exact = Range {
+            from: b("1.5", true),
+            to: b("1.5", true),
+            affected: true,
+        };
+        assert_eq!(
+            sharpen(rule(false, vec![open(true), exact.clone()])),
+            Some(rule(false, vec![exact]))
+        );
+        // the kernel's shape: affected by default, fixed versions listed
+        assert!(sharpen(rule(true, vec![fixed])).is_some());
     }
 
     #[test]
