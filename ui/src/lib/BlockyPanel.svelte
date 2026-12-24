@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { agent, Blocky } from './api'
+  import { useCommands } from './commands.svelte'
 
   // DNS blocking on a host running blocky (services.fleet-agent.blocky):
   // whether it's on, and for operators a pause that ends by itself.
@@ -57,6 +58,32 @@
       busy = false
     }
   }
+
+  useCommands(() =>
+    !operator || !status || busy
+      ? []
+      : status.enabled
+        ? [
+            {
+              id: 'blocky:pause',
+              title: `Pause DNS blocking ${PAUSE_MINUTES} min`,
+              group: 'DNS blocking',
+              order: 1,
+              keywords: 'blocky ads',
+              run: () => change(() => api.pauseBlocky(PAUSE_MINUTES)),
+            },
+          ]
+        : [
+            {
+              id: 'blocky:resume',
+              title: 'Resume DNS blocking',
+              group: 'DNS blocking',
+              order: 1,
+              keywords: 'blocky ads',
+              run: () => change(api.resumeBlocky),
+            },
+          ],
+  )
 </script>
 
 {#if status || error}

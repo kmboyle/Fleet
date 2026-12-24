@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte'
   import { agent, whoami, type Action, type Actions, type Build, type ConfigCommit, type Diff, type FleetHost, type Health, type Host, type Input } from './api'
   import BlockyPanel from './BlockyPanel.svelte'
+  import { useCommands, type Command } from './commands.svelte'
   import DiffView from './DiffView.svelte'
   import { age, ago, date, days, duration } from './format'
   import { healthy, stateWord, unitName } from './health'
@@ -197,6 +198,36 @@
   const staleInputs = $derived(
     inputs.filter((i) => !i.follows && i.lastModified && age(days(i.lastModified)).key === 'stale').length,
   )
+
+  useCommands(() => {
+    if (!host) return []
+    const group = host.hostname
+    const cmds: Command[] = [
+      { id: 'host:changes', title: 'Show changes', group, keywords: 'diff tab', run: () => (panel = 'changes') },
+      { id: 'host:inputs', title: 'Show flake inputs', group, keywords: 'tab lock', run: () => (panel = 'inputs') },
+    ]
+    if (host.booted.path && host.booted.path !== host.running.path)
+      cmds.push({
+        id: 'host:since-boot',
+        title: 'Changes since boot',
+        group,
+        keywords: 'diff booted',
+        run: () => {
+          selected = { from: 'booted', to: 'running', title: 'Since boot' }
+          panel = 'changes'
+        },
+      })
+    if (!operator || !actions) return cmds
+    const ops: Command[] = []
+    if (latest && latest.path !== host.running.path) {
+      const b = latest
+      ops.push({ id: 'host:deploy', title: `Review & deploy ${short(b.rev)}`, group, danger: true, run: () => (job = deployJob(b)) })
+    }
+    if (actions.deploy) ops.push({ id: 'host:build', title: 'Build latest', group, keywords: 'head', run: buildHead })
+    for (const a of actions.actions)
+      ops.push({ id: `host:action:${a.name}`, title: a.name, group, keywords: a.unit, danger: dangerous(a), run: () => run(a) })
+    return [...ops, ...cmds]
+  })
 
   // Arrow keys move between tabs, as a tablist should.
   function tabKey(e: KeyboardEvent) {

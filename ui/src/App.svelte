@@ -1,5 +1,7 @@
 <script lang="ts">
   import { getFleet, type Fleet } from './lib/api'
+  import CommandPalette from './lib/CommandPalette.svelte'
+  import { useCommands } from './lib/commands.svelte'
   import FleetView from './lib/FleetView.svelte'
   import HostView from './lib/HostView.svelte'
   import { outdated } from './lib/version'
@@ -49,10 +51,29 @@
 
   const hostName = $derived(hash.match(/^#\/hosts\/([^/]+)$/)?.[1])
   const fleetHost = $derived(fleet?.hosts.find((h) => h.name === hostName))
+
+  useCommands(() => [
+    ...(stale ? [{ id: 'reload', title: 'Reload to the new version', group: 'Fleet', run: () => location.reload() }] : []),
+    ...(mode === 'hub' && hostName
+      ? [{ id: 'go:fleet', title: 'Fleet overview', group: 'Go to', keywords: 'home back', run: () => (location.hash = '#/') }]
+      : []),
+    ...(fleet?.hosts ?? [])
+      .filter((h) => h.hostname && h.name !== hostName)
+      .map((h) => ({
+        id: `go:${h.name}`,
+        title: h.name,
+        group: 'Go to',
+        hint: h.reachable ? undefined : 'offline',
+        keywords: 'host open',
+        run: () => (location.hash = `#/hosts/${encodeURIComponent(h.name)}`),
+      })),
+  ])
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
 <svelte:document onvisibilitychange={checkVersion} />
+
+<CommandPalette />
 
 {#if stale}
   <div class="stale" role="status">

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { agent, whoami, type Action, type Actions, type Fleet, type FleetHost, type Started, type Upgrade } from './api'
+  import { useCommands } from './commands.svelte'
   import { ago, duration } from './format'
   import { healthLine } from './health'
   import RunDialog, { dangerous, type Job } from './RunDialog.svelte'
@@ -92,6 +93,31 @@
       return
     }
   }
+
+  useCommands(() => [
+    ...(operator && buildable.length && !anyBuilding
+      ? [
+          {
+            id: 'fleet:build-everywhere',
+            title: 'Build latest everywhere',
+            group: 'Fleet',
+            hint: buildable.map((h) => h.name).join(', '),
+            run: buildEverywhere,
+          },
+        ]
+      : []),
+    ...fleet.hosts.flatMap((h) =>
+      (h.reachable && actions[h.name]?.actions ? actions[h.name].actions : []).map((a) => ({
+        id: `fleet:${h.name}:${a.name}`,
+        title: `${a.name} on ${h.name}`,
+        group: 'Actions',
+        hint: busy(a) ? 'running' : undefined,
+        keywords: a.unit,
+        danger: dangerous(a),
+        run: () => run(h, a),
+      })),
+    ),
+  ])
 
   const busy = (a: Action) => a.activeState === 'activating' || a.activeState === 'deactivating'
 
