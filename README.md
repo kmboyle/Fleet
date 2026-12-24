@@ -21,6 +21,9 @@ boot), and how stale each flake input is.
   - [x] deploy: a host builds its configuration at a git revision, shows
         the closure diff and the units the switch would restart, then
         switches to exactly that build
+  - [x] "build latest everywhere" on the overview (operators): every host
+        with deploys on builds the head; deploy from each host's page
+  - [x] service health: failed and watched units, blocky panel, ntfy alerts
 
 ## Run it
 

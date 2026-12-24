@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { agent, whoami, type Action, type Actions, type Fleet, type FleetHost, type Upgrade } from './api'
+  import { agent, whoami, type Action, type Actions, type Fleet, type FleetHost, type Started, type Upgrade } from './api'
   import { ago, duration } from './format'
   import { healthLine } from './health'
   import RunDialog, { dangerous, type Job } from './RunDialog.svelte'
@@ -38,6 +38,58 @@
       api: api(name),
       start: () => api(name).runAction(a.name),
       ondone: () => loadActions(name),
+    }
+  }
+
+  // Build latest everywhere: each host with deploys on builds the
+  // configuration's head, as "build latest" on its page does. Nothing
+  // changes until a build is deployed, from the host's page.
+  type HeadBuild = { state: 'building' | 'built' | 'failed'; text: string; rev?: string }
+  let headBuilds = $state<Record<string, HeadBuild>>({})
+  const buildable = $derived(fleet.hosts.filter((h) => h.reachable && actions[h.name]?.deploy))
+  const anyBuilding = $derived(Object.values(headBuilds).some((b) => b.state === 'building'))
+
+  function buildEverywhere() {
+    for (const h of buildable) if (headBuilds[h.name]?.state !== 'building') buildHead(h.name)
+  }
+
+  const elapsed = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`)
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  // Stop following builds once the overview is left (they go on, on the
+  // hosts; their pages show them).
+  let alive = true
+  $effect(() => () => (alive = false))
+
+  async function buildHead(name: string) {
+    headBuilds[name] = { state: 'building', text: 'Starting the build…' }
+    let started: Started
+    try {
+      started = await api(name).build('head')
+    } catch (e) {
+      headBuilds[name] = { state: 'failed', text: `Couldn't start the build: ${(e as Error).message}` }
+      return
+    }
+    // Starting one that's already running joins it; either way, a state
+    // that changed before the start belongs to an earlier run.
+    while (alive) {
+      await sleep(5000)
+      const u = await api(name)
+        .getUnit(started.unit)
+        .catch(() => null) // the agent restarting, or the hub: ask again
+      if (!u) continue
+      const fresh = (u.changed ?? 0) >= started.started
+      if (!fresh || !['inactive', 'failed'].includes(u.activeState)) {
+        const secs = Math.max(0, Math.round(Date.now() / 1000 - started.started))
+        headBuilds[name] = { state: 'building', text: `Building the latest configuration · ${elapsed(secs)}` }
+        continue
+      }
+      if (u.activeState === 'failed' || u.result !== 'success') {
+        headBuilds[name] = { state: 'failed', text: `Build failed (${u.result ?? u.activeState}); its log is on the host's page` }
+        return
+      }
+      const b = (await api(name).getBuilds().catch(() => []))[0]
+      headBuilds[name] = { state: 'built', rev: b?.rev, text: b ? `Built ${b.rev.slice(0, 7)}` : 'Built' }
+      return
     }
   }
 
@@ -91,6 +143,17 @@
       <span>config lock <b class="mono">{fleet.lock.rev}</b> ({fleet.lock.date})</span>
     {/if}
   </div>
+  {#if operator && buildable.length}
+    <div class="fleet-actions">
+      <button
+        disabled={anyBuilding}
+        title="Build the configuration's latest revision on {buildable.map((h) => h.name).join(', ')}, each on itself. Nothing changes until you deploy, from each host's page."
+        onclick={buildEverywhere}
+      >
+        {#if anyBuilding}<i aria-hidden="true"></i>building…{:else}build latest everywhere{/if}
+      </button>
+    </div>
+  {/if}
 </header>
 
 <ul class="hosts">
@@ -155,6 +218,16 @@
         <p class="line small upgrade {healthLine(h.health).key}" title={h.health?.watched.map((w) => w.unit).join(', ')}>
           {healthLine(h.health).text}
         </p>
+
+        {#if headBuilds[h.name]}
+          {@const b = headBuilds[h.name]}
+          <p class="line small build {b.state}">
+            {b.text}
+            {#if b.state === 'built'}
+              · <a href="#/hosts/{encodeURIComponent(h.name)}">review &amp; deploy</a>
+            {/if}
+          </p>
+        {/if}
 
         {#if operator && actions[h.name]?.actions.length}
           <div class="actions">
@@ -305,6 +378,44 @@
   }
   .err {
     overflow-wrap: anywhere;
+  }
+  .fleet-actions {
+    margin-top: 0.8rem;
+  }
+  .fleet-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.35rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .fleet-actions button:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .fleet-actions button:disabled {
+    cursor: default;
+    color: var(--muted);
+  }
+  .fleet-actions i {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--change);
+  }
+  .build.building {
+    color: var(--change);
+  }
+  .build.built {
+    color: var(--add);
+  }
+  .build.failed {
+    color: var(--remove);
+    font-weight: 550;
   }
   .actions {
     display: flex;
