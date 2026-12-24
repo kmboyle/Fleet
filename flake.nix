@@ -71,7 +71,9 @@
 
     devShells = forAllSystems (pkgs: {
       default = pkgs.mkShell {
-        packages = with pkgs; [go gopls nodejs jq cargo rustc rust-analyzer clippy rustfmt];
+        packages = with pkgs; [go gopls nodejs jq cargo rustc rust-analyzer clippy rustfmt pkg-config];
+        # fleet-cve's TLS (openssl-sys finds it through pkg-config)
+        buildInputs = [pkgs.openssl];
       };
     });
 
