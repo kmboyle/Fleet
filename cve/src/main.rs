@@ -13,7 +13,7 @@ mod rule;
 mod scan;
 mod version;
 
-use std::collections::{HashSet, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::io;
 use std::path::PathBuf;
@@ -39,7 +39,9 @@ struct Args {
 
 fn args() -> Result<Args> {
     let mut it = std::env::args().skip(1);
-    let cmd = it.next().ok_or("usage: fleet-cve update|scan|stats --dir DIR")?;
+    let cmd = it
+        .next()
+        .ok_or("usage: fleet-cve update|scan|stats --dir DIR")?;
     let (mut dir, mut ignore, mut full) = (None, None, false);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -50,11 +52,19 @@ fn args() -> Result<Args> {
         }
     }
     let dir = dir.ok_or("--dir is required")?;
-    Ok(Args { cmd, dir, ignore, full })
+    Ok(Args {
+        cmd,
+        dir,
+        ignore,
+        full,
+    })
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Downloads and reads one feed; `None` if NVD doesn't have it (404).
@@ -63,7 +73,9 @@ fn fetch(name: &str) -> Result<Option<Vec<feed::Entry>>> {
     eprintln!("fetching {url}");
     // native-tls (OpenSSL): ureq's default, rustls on aws-lc, wants a
     // system AWS-LC under Nix.
-    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build();
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .build();
     let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(tls).build().into();
     let resp = match agent.get(&url).call() {
         Ok(r) => r,
@@ -82,7 +94,10 @@ fn update(a: &Args) -> Result<()> {
     let mut index = match Index::load(&path)? {
         Some(i) if !a.full && t.saturating_sub(i.updated) < INCREMENTAL_MAX => i,
         _ => {
-            let mut i = Index { full: t, ..Index::default() };
+            let mut i = Index {
+                full: t,
+                ..Index::default()
+            };
             // A rough year is enough: the year after is tried too, and a
             // feed that doesn't exist yet is a 404.
             let year = 1970 + t / 31_556_952;
@@ -132,7 +147,11 @@ fn stats(a: &Args) -> Result<()> {
     }
     let mut top: Vec<_> = products.iter().collect();
     top.sort_by(|a, b| b.1.cmp(a.1));
-    println!("advisories {}, products {}", index.advisories.len(), products.len());
+    println!(
+        "advisories {}, products {}",
+        index.advisories.len(),
+        products.len()
+    );
     for (p, n) in top.iter().take(20) {
         println!("{n:>7} {p}");
     }

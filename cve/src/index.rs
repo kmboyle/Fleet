@@ -56,9 +56,15 @@ impl Index {
         {
             // Buffer above the encoder: serde makes many tiny writes, and
             // each one would be its own deflate call.
-            let mut w = BufWriter::with_capacity(1 << 20, GzEncoder::new(File::create(&tmp)?, Compression::default()));
+            let mut w = BufWriter::with_capacity(
+                1 << 20,
+                GzEncoder::new(File::create(&tmp)?, Compression::default()),
+            );
             serde_json::to_writer(&mut w, self)?;
-            w.into_inner().map_err(|e| e.into_error())?.finish()?.sync_all()?;
+            w.into_inner()
+                .map_err(|e| e.into_error())?
+                .finish()?
+                .sync_all()?;
         }
         fs::rename(tmp, path)
     }

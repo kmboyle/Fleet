@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::feed::Advisory;
 use crate::index::Index;
-use crate::rule::{normalize, Rule};
+use crate::rule::{Rule, normalize};
 
 /// What the agent's /api/packages lists.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -44,10 +44,11 @@ const ALIASES: &[(&str, &str)] = &[
 fn names(pname: &str) -> Vec<String> {
     let mut out = vec![normalize(pname)];
     // "python3.13-requests" is the PyPI package "requests"
-    if let Some(rest) = pname.strip_prefix("python3") {
-        if let Some((_, pkg)) = rest.split_once('-') {
-            out.push(normalize(pkg));
-        }
+    if let Some((_, pkg)) = pname
+        .strip_prefix("python3")
+        .and_then(|rest| rest.split_once('-'))
+    {
+        out.push(normalize(pkg));
     }
     for &(nix, nvd) in ALIASES {
         if out[0] == nix {
@@ -105,7 +106,9 @@ pub fn scan(index: &Index, packages: &[Package], ignore: &HashSet<String>) -> Ve
     }
     out.sort_by(|x, y| {
         let s = |f: &Finding| f.score.unwrap_or(-1.0);
-        s(y).total_cmp(&s(x)).then_with(|| x.pname.cmp(&y.pname)).then_with(|| x.id.cmp(&y.id))
+        s(y).total_cmp(&s(x))
+            .then_with(|| x.pname.cmp(&y.pname))
+            .then_with(|| x.id.cmp(&y.id))
     });
     out
 }
@@ -141,11 +144,16 @@ mod tests {
     ]}"#;
 
     fn pkg(pname: &str, version: &str) -> Package {
-        Package { pname: pname.into(), version: version.into() }
+        Package {
+            pname: pname.into(),
+            version: version.into(),
+        }
     }
 
     fn ids(f: &[Finding]) -> Vec<(&str, &str)> {
-        f.iter().map(|f| (f.pname.as_str(), f.id.as_str())).collect()
+        f.iter()
+            .map(|f| (f.pname.as_str(), f.id.as_str()))
+            .collect()
     }
 
     #[test]
@@ -163,12 +171,20 @@ mod tests {
         let found = scan(&index, &pkgs, &HashSet::new());
         assert_eq!(
             ids(&found),
-            [("curl", "CVE-2026-10"), ("linux", "CVE-2026-11"), ("python3.13-requests", "CVE-2026-12")]
+            [
+                ("curl", "CVE-2026-10"),
+                ("linux", "CVE-2026-11"),
+                ("python3.13-requests", "CVE-2026-12")
+            ]
         );
         assert_eq!(found[0].score, Some(7.5));
 
         // fixed versions
-        let pkgs = [pkg("curl", "8.11.1"), pkg("linux", "6.18.68"), pkg("python3.13-requests", "2.33.0")];
+        let pkgs = [
+            pkg("curl", "8.11.1"),
+            pkg("linux", "6.18.68"),
+            pkg("python3.13-requests", "2.33.0"),
+        ];
         assert!(scan(&index, &pkgs, &HashSet::new()).is_empty());
 
         let ignore = parse_ignore("# false positive\nCVE-2026-10  # curl on windows only\n\n");
@@ -179,7 +195,10 @@ mod tests {
     #[test]
     fn aliases() {
         assert_eq!(names("linux"), ["linux", "linux-kernel"]);
-        assert_eq!(names("python3.13-requests"), ["python3.13-requests", "requests"]);
+        assert_eq!(
+            names("python3.13-requests"),
+            ["python3.13-requests", "requests"]
+        );
         assert_eq!(names("curl"), ["curl"]);
     }
 }

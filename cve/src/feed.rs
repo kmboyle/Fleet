@@ -17,7 +17,7 @@ use std::io::Read;
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
-use crate::rule::{normalize, Bound, Range, Rule};
+use crate::rule::{Bound, Range, Rule, normalize};
 
 /// What the index keeps of a CVE.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,15 +38,6 @@ pub struct Advisory {
 pub enum Entry {
     Keep(Advisory),
     Drop(String),
-}
-
-impl Entry {
-    pub fn id(&self) -> &str {
-        match self {
-            Entry::Keep(a) => &a.id,
-            Entry::Drop(id) => id,
-        }
-    }
 }
 
 /// Reads a whole (decompressed) feed.
@@ -206,7 +197,12 @@ fn convert(c: Cve) -> Entry {
         return Entry::Drop(c.id);
     }
     let mut rules = cpe_rules(&c.configurations);
-    rules.extend(c.affected.iter().flat_map(|a| &a.affected_data).filter_map(affected_rule));
+    rules.extend(
+        c.affected
+            .iter()
+            .flat_map(|a| &a.affected_data)
+            .filter_map(affected_rule),
+    );
     if rules.is_empty() {
         return Entry::Drop(c.id);
     }
@@ -231,7 +227,11 @@ fn convert(c: Cve) -> Entry {
 fn score(m: &Metrics) -> (Option<f32>, Option<String>) {
     for list in [&m.v31, &m.v30, &m.v40, &m.v2] {
         if let Some(x) = list.iter().find(|x| x.kind == "Primary").or(list.first()) {
-            let sev = x.cvss_data.base_severity.clone().or(x.base_severity.clone());
+            let sev = x
+                .cvss_data
+                .base_severity
+                .clone()
+                .or(x.base_severity.clone());
             return (Some(x.cvss_data.base_score), sev.map(|s| s.to_lowercase()));
         }
     }
@@ -272,7 +272,10 @@ fn cpe_product(cpe: &str) -> Option<String> {
 }
 
 fn bound(v: &Option<String>, inclusive: bool) -> Option<Bound> {
-    v.as_ref().map(|v| Bound { version: v.clone(), inclusive })
+    v.as_ref().map(|v| Bound {
+        version: v.clone(),
+        inclusive,
+    })
 }
 
 /// One rule per product from NVD's match criteria. `vulnerable: false`
@@ -280,11 +283,17 @@ fn bound(v: &Option<String>, inclusive: bool) -> Option<Bound> {
 /// affects, so they're skipped.
 fn cpe_rules(configs: &[Configuration]) -> Vec<Rule> {
     let mut rules: Vec<Rule> = Vec::new();
-    for m in configs.iter().flat_map(|c| &c.nodes).flat_map(|n| &n.cpe_match) {
+    for m in configs
+        .iter()
+        .flat_map(|c| &c.nodes)
+        .flat_map(|n| &n.cpe_match)
+    {
         if !m.vulnerable {
             continue;
         }
-        let Some(product) = cpe_product(&m.criteria) else { continue };
+        let Some(product) = cpe_product(&m.criteria) else {
+            continue;
+        };
         let f = cpe_fields(&m.criteria);
         let version = f.get(5).map(String::as_str).unwrap_or("*");
         let update = f.get(6).map(String::as_str).unwrap_or("*");
@@ -292,8 +301,10 @@ fn cpe_rules(configs: &[Configuration]) -> Vec<Rule> {
             // "-" is "not applicable": nothing to compare against
             "-" | "" => continue,
             "*" => Range {
-                from: bound(&m.version_start_including, true).or(bound(&m.version_start_excluding, false)),
-                to: bound(&m.version_end_including, true).or(bound(&m.version_end_excluding, false)),
+                from: bound(&m.version_start_including, true)
+                    .or(bound(&m.version_start_excluding, false)),
+                to: bound(&m.version_end_including, true)
+                    .or(bound(&m.version_end_excluding, false)),
                 affected: true,
             },
             v => {
@@ -301,13 +312,24 @@ fn cpe_rules(configs: &[Configuration]) -> Vec<Rule> {
                     "*" | "-" | "" => v.to_string(),
                     u => format!("{v}-{u}"),
                 };
-                let b = Some(Bound { version: v, inclusive: true });
-                Range { from: b.clone(), to: b, affected: true }
+                let b = Some(Bound {
+                    version: v,
+                    inclusive: true,
+                });
+                Range {
+                    from: b.clone(),
+                    to: b,
+                    affected: true,
+                }
             }
         };
         match rules.iter_mut().find(|r| r.products == [product.clone()]) {
             Some(r) => r.ranges.push(range),
-            None => rules.push(Rule { products: vec![product], default_affected: false, ranges: vec![range] }),
+            None => rules.push(Rule {
+                products: vec![product],
+                default_affected: false,
+                ranges: vec![range],
+            }),
         }
     }
     rules
@@ -364,23 +386,43 @@ fn affected_rule(a: &AffectedData) -> Option<Rule> {
                 let to = match end.as_str() {
                     "*" => None,
                     e if e.contains('*') => match below_wildcard(e) {
-                        Some(e) => Some(Bound { version: e, inclusive: false }),
+                        Some(e) => Some(Bound {
+                            version: e,
+                            inclusive: false,
+                        }),
                         None => continue,
                     },
-                    e => Some(Bound { version: e.into(), inclusive: v.less_than.is_none() }),
+                    e => Some(Bound {
+                        version: e.into(),
+                        inclusive: v.less_than.is_none(),
+                    }),
                 };
                 Range {
-                    from: (!open_start(&v.version)).then(|| Bound { version: v.version.clone(), inclusive: true }),
+                    from: (!open_start(&v.version)).then(|| Bound {
+                        version: v.version.clone(),
+                        inclusive: true,
+                    }),
                     to,
                     affected,
                 }
             }
             (None, None) => match v.version.as_str() {
-                "*" => Range { from: None, to: None, affected },
+                "*" => Range {
+                    from: None,
+                    to: None,
+                    affected,
+                },
                 x if x.contains('*') || open_start(x) => continue,
                 x => {
-                    let b = Some(Bound { version: x.into(), inclusive: true });
-                    Range { from: b.clone(), to: b, affected }
+                    let b = Some(Bound {
+                        version: x.into(),
+                        inclusive: true,
+                    });
+                    Range {
+                        from: b.clone(),
+                        to: b,
+                        affected,
+                    }
                 }
             },
         };
@@ -391,7 +433,11 @@ fn affected_rule(a: &AffectedData) -> Option<Rule> {
     if ranges.is_empty() && !default_affected {
         return None;
     }
-    Some(Rule { products, default_affected, ranges })
+    Some(Rule {
+        products,
+        default_affected,
+        ranges,
+    })
 }
 
 #[cfg(test)]
@@ -434,7 +480,10 @@ mod tests {
     }"#;
 
     fn b(v: &str, inclusive: bool) -> Option<Bound> {
-        Some(Bound { version: v.into(), inclusive })
+        Some(Bound {
+            version: v.into(),
+            inclusive,
+        })
     }
 
     #[test]
@@ -444,7 +493,9 @@ mod tests {
         assert!(matches!(&entries[1], Entry::Drop(id) if id == "CVE-2026-2"));
         assert!(matches!(&entries[2], Entry::Drop(id) if id == "CVE-2026-3"));
 
-        let Entry::Keep(a) = &entries[0] else { panic!("kept") };
+        let Entry::Keep(a) = &entries[0] else {
+            panic!("kept")
+        };
         assert_eq!(a.id, "CVE-2026-1");
         assert_eq!(a.published, "2026-12-16");
         assert_eq!(a.score, Some(9.8));
@@ -458,22 +509,46 @@ mod tests {
                     products: vec!["curl".into()],
                     default_affected: false,
                     ranges: vec![
-                        Range { from: b("7.0", true), to: b("8.11.1", false), affected: true },
-                        Range { from: b("8.12.0-rc1", true), to: b("8.12.0-rc1", true), affected: true },
+                        Range {
+                            from: b("7.0", true),
+                            to: b("8.11.1", false),
+                            affected: true
+                        },
+                        Range {
+                            from: b("8.12.0-rc1", true),
+                            to: b("8.12.0-rc1", true),
+                            affected: true
+                        },
                     ],
                 },
                 Rule {
                     products: vec!["oath-toolkit".into()],
                     default_affected: false,
-                    ranges: vec![Range { from: b("2.0.1", true), to: b("2.6.15", false), affected: true }],
+                    ranges: vec![Range {
+                        from: b("2.0.1", true),
+                        to: b("2.6.15", false),
+                        affected: true
+                    }],
                 },
                 Rule {
                     products: vec!["linux".into()],
                     default_affected: true,
                     ranges: vec![
-                        Range { from: None, to: b("6.0", false), affected: false },
-                        Range { from: b("6.1.50", true), to: b("6.2", false), affected: false },
-                        Range { from: b("6.12", true), to: b("6.12", true), affected: false },
+                        Range {
+                            from: None,
+                            to: b("6.0", false),
+                            affected: false
+                        },
+                        Range {
+                            from: b("6.1.50", true),
+                            to: b("6.2", false),
+                            affected: false
+                        },
+                        Range {
+                            from: b("6.12", true),
+                            to: b("6.12", true),
+                            affected: false
+                        },
                     ],
                 },
             ]
@@ -490,7 +565,10 @@ mod tests {
     #[test]
     fn cpe_escapes() {
         assert_eq!(cpe_fields(r"cpe:2.3:a:x:foo\:bar:1.0")[4], "foo:bar");
-        assert_eq!(cpe_product("cpe:2.3:o:linux:linux_kernel:*"), Some("linux-kernel".into()));
+        assert_eq!(
+            cpe_product("cpe:2.3:o:linux:linux_kernel:*"),
+            Some("linux-kernel".into())
+        );
         assert_eq!(cpe_product("cpe:2.3:h:acme:router:1.0"), None);
     }
 

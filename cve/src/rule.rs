@@ -45,8 +45,15 @@ impl Range {
     /// likewise for `to`. Both ends must hold. Try writing it as one
     /// expression with `Option::map_or` per end.
     pub fn contains(&self, v: &str) -> bool {
-        let _ = (v, version::compare);
-        todo!("is v inside from..to?")
+        let above_from = self.from.as_ref().is_none_or(|f| {
+            let c = version::compare(v, &f.version);
+            c.is_gt() || (c.is_eq() && f.inclusive)
+        });
+        let below_to = self.to.as_ref().is_none_or(|t| {
+            let c = version::compare(v, &t.version);
+            c.is_lt() || (c.is_eq() && t.inclusive)
+        });
+        above_from && below_to
     }
 }
 
@@ -62,8 +69,10 @@ impl Rule {
     ///
     /// `Iterator::any` and `filter` make this short.
     pub fn affects(&self, v: &str) -> bool {
-        let _ = v;
-        todo!("unaffected wins, then affected, then the default")
+        if self.ranges.iter().any(|r| !r.affected && r.contains(v)) {
+            return false;
+        }
+        self.ranges.iter().any(|r| r.affected && r.contains(v)) || self.default_affected
     }
 }
 
@@ -83,7 +92,10 @@ mod tests {
     use super::*;
 
     fn b(v: &str, inclusive: bool) -> Option<Bound> {
-        Some(Bound { version: v.into(), inclusive })
+        Some(Bound {
+            version: v.into(),
+            inclusive,
+        })
     }
 
     #[test]
@@ -96,28 +108,48 @@ mod tests {
     #[test]
     fn range_contains() {
         // [2.0.1, 2.6.15)
-        let r = Range { from: b("2.0.1", true), to: b("2.6.15", false), affected: true };
+        let r = Range {
+            from: b("2.0.1", true),
+            to: b("2.6.15", false),
+            affected: true,
+        };
         assert!(r.contains("2.0.1"));
         assert!(r.contains("2.6.9"));
         assert!(!r.contains("2.6.15"));
         assert!(!r.contains("2.0"));
 
         // (1.0, 1.5]
-        let r = Range { from: b("1.0", false), to: b("1.5", true), affected: true };
+        let r = Range {
+            from: b("1.0", false),
+            to: b("1.5", true),
+            affected: true,
+        };
         assert!(!r.contains("1.0"));
         assert!(r.contains("1.5"));
 
         // exact
-        let r = Range { from: b("3.4.1", true), to: b("3.4.1", true), affected: true };
+        let r = Range {
+            from: b("3.4.1", true),
+            to: b("3.4.1", true),
+            affected: true,
+        };
         assert!(r.contains("3.4.1"));
         assert!(!r.contains("3.4.2"));
 
         // open both ends: every version
-        let r = Range { from: None, to: None, affected: true };
+        let r = Range {
+            from: None,
+            to: None,
+            affected: true,
+        };
         assert!(r.contains("0.0.1"));
 
         // only an upper end
-        let r = Range { from: None, to: b("8.11.0", false), affected: true };
+        let r = Range {
+            from: None,
+            to: b("8.11.0", false),
+            affected: true,
+        };
         assert!(r.contains("8.10.1"));
         assert!(!r.contains("8.11.0"));
     }
@@ -129,8 +161,16 @@ mod tests {
             products: vec!["thing".into()],
             default_affected: false,
             ranges: vec![
-                Range { from: b("6.0", true), to: None, affected: true },
-                Range { from: b("6.1.50", true), to: None, affected: false },
+                Range {
+                    from: b("6.0", true),
+                    to: None,
+                    affected: true,
+                },
+                Range {
+                    from: b("6.1.50", true),
+                    to: None,
+                    affected: false,
+                },
             ],
         };
         assert!(!rule.affects("5.15"));
@@ -142,7 +182,11 @@ mod tests {
         let rule = Rule {
             products: vec!["thing".into()],
             default_affected: true,
-            ranges: vec![Range { from: b("2.0", true), to: None, affected: false }],
+            ranges: vec![Range {
+                from: b("2.0", true),
+                to: None,
+                affected: false,
+            }],
         };
         assert!(rule.affects("1.9"));
         assert!(!rule.affects("2.0"));

@@ -30,8 +30,54 @@ use std::cmp::Ordering;
 /// - `Ordering` has `.then_with()`, and the first non-`Equal` component
 ///   decides.
 pub fn compare(a: &str, b: &str) -> Ordering {
-    let _ = (a, b);
-    todo!("compare versions like builtins.compareVersions")
+    let (a, b) = (components(a), components(b));
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or("");
+        let y = b.get(i).copied().unwrap_or("");
+        let o = compare_component(x, y);
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    Ordering::Equal
+}
+fn components(v: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = v;
+
+    while let Some(c) = rest.chars().next() {
+        if c == '.' || c == '-' {
+            rest = &rest[1..];
+            continue;
+        }
+        let digits = c.is_ascii_digit();
+        let end = rest
+            .find(|ch: char| ch == '.' || ch == '-' || ch.is_ascii_digit() != digits)
+            .unwrap_or(rest.len());
+
+        out.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
+fn is_number(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn compare_component(a: &str, b: &str) -> Ordering {
+    match (is_number(a), is_number(b)) {
+        (true, true) => {
+            let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+            a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+        }
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) if a == b => Ordering::Equal,
+        (false, false) if a == "pre" => Ordering::Less,
+        (false, false) if b == "pre" => Ordering::Greater,
+        (false, false) => a.cmp(b),
+    }
 }
 
 #[cfg(test)]
