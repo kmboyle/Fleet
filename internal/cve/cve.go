@@ -85,7 +85,7 @@ type Packages struct {
 type Scanner struct {
 	Bin    string // fleet-cve
 	Dir    string // the index lives here
-	Ignore string // CVE ids not to report, one per line ("": none)
+	Ignore string // CVE ids and package names not to report, one per line ("": none)
 	// Hosts maps a host name to its agent's URL.
 	Hosts  map[string]string
 	Client *http.Client

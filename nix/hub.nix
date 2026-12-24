@@ -142,10 +142,12 @@ in {
       ignore = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [];
-        example = ["CVE-2026-12345"];
+        example = ["CVE-2026-12345" "hub"];
         description = ''
-          CVE ids not to report: false positives, or accepted risks. Name
-          matching between nixpkgs and the NVD is fuzzy, so expect a few.
+          CVE ids not to report (false positives, accepted risks), and
+          nixpkgs package names whose name is another product to the NVD
+          (GitHub's `hub` gets JetBrains Hub's CVEs). Name matching
+          between nixpkgs and the NVD is fuzzy, so expect a few.
         '';
       };
     };

@@ -62,8 +62,38 @@ func (c Closure) Packages() []Name {
 		seen[n] = true
 		out = append(out, n)
 	}
+	out = slices.DeleteFunc(out, func(n Name) bool { return covered(n, seen) })
 	slices.SortFunc(out, func(a, b Name) int {
 		return cmp.Or(strings.Compare(a.Pname, b.Pname), strings.Compare(a.Version, b.Version))
 	})
 	return out
+}
+
+// covered reports whether n is a stand-in for another version of the same
+// package in the closure, so a CVE scan doesn't count it twice or match
+// it wrongly: a wrapper like glibc "2.44-79-getent" or perl "5.42.3-env"
+// next to the real 2.44-79 / 5.42.3, or a config directory like "dbus-1"
+// (NixOS's /etc/dbus-1) next to dbus 1.16.2.
+func covered(n Name, all map[Name]bool) bool {
+	if i := strings.LastIndexByte(n.Version, '-'); i > 0 && isWord(n.Version[i+1:]) {
+		if all[Name{Pname: n.Pname, Version: n.Version[:i]}] {
+			return true
+		}
+	}
+	if isDigits(n.Version) {
+		for other := range all {
+			if other.Pname == n.Pname && strings.HasPrefix(other.Version, n.Version+".") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isWord(s string) bool {
+	return s != "" && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }) < 0
+}
+
+func isDigits(s string) bool {
+	return s != "" && strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' }) < 0
 }

@@ -98,10 +98,14 @@ impl<'a> Lookup<'a> {
 }
 
 /// Every (package, CVE) the index says is affected, worst first. Packages
-/// without a version can't be matched and are skipped.
+/// without a version can't be matched and are skipped. `ignore` holds CVE
+/// ids and package names (see `parse_ignore`).
 pub fn scan(index: &Index, packages: &[Package], ignore: &HashSet<String>) -> Vec<Finding> {
     let lookup = Lookup::new(index);
-    let unique: HashSet<&Package> = packages.iter().filter(|p| !p.version.is_empty()).collect();
+    let unique: HashSet<&Package> = packages
+        .iter()
+        .filter(|p| !p.version.is_empty() && !ignore.contains(&p.pname))
+        .collect();
     let mut out = Vec::new();
     for p in unique {
         let mut seen = HashSet::new();
@@ -132,7 +136,9 @@ pub fn scan(index: &Index, packages: &[Package], ignore: &HashSet<String>) -> Ve
     out
 }
 
-/// One CVE id per line; `#` starts a comment.
+/// One entry per line, `#` starts a comment: a CVE id ("CVE-2026-1234")
+/// not to report, or a nixpkgs package name ("hub") whose name means
+/// another product to the NVD (GitHub's hub is not JetBrains Hub).
 pub fn parse_ignore(text: &str) -> HashSet<String> {
     text.lines()
         .map(|l| l.split('#').next().unwrap_or("").trim())
@@ -209,6 +215,15 @@ mod tests {
         let ignore = parse_ignore("# false positive\nCVE-2026-10  # curl on windows only\n\n");
         let found = scan(&index, &[pkg("curl", "8.10.0")], &ignore);
         assert!(found.is_empty());
+
+        // a package name: none of its CVEs
+        let ignore = parse_ignore("linux # not this kernel\n");
+        let found = scan(
+            &index,
+            &[pkg("linux", "6.18.12"), pkg("curl", "8.10.0")],
+            &ignore,
+        );
+        assert_eq!(ids(&found), [("curl", "CVE-2026-10")]);
     }
 
     #[test]

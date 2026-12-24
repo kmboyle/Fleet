@@ -97,7 +97,7 @@ func main() {
 	activityState := flag.String("activity-state", "", "file to keep the activity log in, across restarts")
 	cveDir := flag.String("cve-dir", "", "directory for the CVE index; empty: no CVE scans")
 	cveBin := flag.String("cve-bin", "fleet-cve", "the fleet-cve program")
-	cveIgnore := flag.String("cve-ignore", "", "file of CVE ids not to report, one per line")
+	cveIgnore := flag.String("cve-ignore", "", "file of CVE ids and package names not to report, one per line")
 	flag.Parse()
 	if len(targets) == 0 {
 		log.Fatal("no agents: pass -host name=url")

@@ -76,9 +76,19 @@ func TestPackages(t *testing.T) {
 		"4lgg8jqyzjp60svh7kmp39kqwnig31p2-curl-8.11.1":           {},
 		"5lgg8jqyzjp60svh7kmp39kqwnig31p2-etc":                   {},
 		"6lgg8jqyzjp60svh7kmp39kqwnig31p2-curl-8.10.0-dev":       {},
+		// stand-ins for packages already listed
+		"7lgg8jqyzjp60svh7kmp39kqwnig31p2-glibc-2.44-79":        {},
+		"8lgg8jqyzjp60svh7kmp39kqwnig31p2-glibc-2.44-79-getent": {},
+		"9lgg8jqyzjp60svh7kmp39kqwnig31p2-dbus-1":               {},
+		"algg8jqyzjp60svh7kmp39kqwnig31p2-dbus-1.16.2":          {},
+		// a wrapper whose package isn't there stays
+		"blgg8jqyzjp60svh7kmp39kqwnig31p2-perl-5.42.3-env": {},
 	}
 	got := c.Packages()
-	want := []Name{{"curl", "8.10.0", ""}, {"curl", "8.11.1", ""}, {"util-linux", "2.42.4", ""}}
+	want := []Name{
+		{"curl", "8.10.0", ""}, {"curl", "8.11.1", ""}, {"dbus", "1.16.2", ""},
+		{"glibc", "2.44-79", ""}, {"perl", "5.42.3-env", ""}, {"util-linux", "2.42.4", ""},
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("Packages() = %v, want %v", got, want)
 	}
