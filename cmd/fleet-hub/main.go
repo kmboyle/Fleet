@@ -4,9 +4,12 @@
 //	          [-flake-lock path] [-interval 1m] [-ui dir] [-operator name ...]
 //	          [-ntfy-url-file path [-alert-after 3m] [-alert-state path] [-alert-click url]]
 //	          [-activity-state path]
+//	          [-cve-dir dir [-cve-bin fleet-cve] [-cve-ignore file]]
 //
 //	GET  /api/activity?limit=50   what operators did through the hub, newest first
 //	                              (&host=name: one host's)
+//	GET  /api/cve                 CVE counts per host, by severity (with -cve-dir)
+//	GET  /api/cve/{name}          one host's CVE findings, worst first
 //	GET  /api/fleet               every host: reachable, generation, nixpkgs,
 //	                              reboot pending, last upgrade, behind
 //	GET  /api/whoami              the caller's tailnet identity, and whether it's an operator
@@ -21,6 +24,10 @@
 // Each operator POST is kept in an activity log (in -activity-state, if
 // given, across restarts): who, which host, what, and how it ended; for a
 // started unit, the hub asks the agent until the run ends.
+//
+// With -cve-dir, the hub keeps an index of the NVD CVE feeds there
+// (fleet-cve update, daily) and scans each host's running system against
+// it whenever the system or the index changes.
 //
 // The agent sees the hub as the caller, so it has to list the hub (or its
 // owner) among its own operators. The hub names the operator it acted for
@@ -48,6 +55,7 @@ import (
 	"github.com/kmboyle/fleet/internal/action"
 	"github.com/kmboyle/fleet/internal/activity"
 	"github.com/kmboyle/fleet/internal/alert"
+	"github.com/kmboyle/fleet/internal/cve"
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/hub"
 	"github.com/kmboyle/fleet/internal/serve"
@@ -87,6 +95,9 @@ func main() {
 	alertState := flag.String("alert-state", "", "file to remember announced problems in, across restarts")
 	alertClick := flag.String("alert-click", "", "URL to open when an alert is tapped (the hub's page)")
 	activityState := flag.String("activity-state", "", "file to keep the activity log in, across restarts")
+	cveDir := flag.String("cve-dir", "", "directory for the CVE index; empty: no CVE scans")
+	cveBin := flag.String("cve-bin", "fleet-cve", "the fleet-cve program")
+	cveIgnore := flag.String("cve-ignore", "", "file of CVE ids not to report, one per line")
 	flag.Parse()
 	if len(targets) == 0 {
 		log.Fatal("no agents: pass -host name=url")
@@ -117,6 +128,25 @@ func main() {
 	mux.HandleFunc("GET /api/fleet", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, hub.Summarize(h.Targets, h.Snapshots(), readLock(*lock)))
 	})
+	var scanner *cve.Scanner
+	if *cveDir != "" {
+		hosts := map[string]string{}
+		for _, t := range targets {
+			hosts[t.Name] = t.URL
+		}
+		scanner = &cve.Scanner{Bin: *cveBin, Dir: *cveDir, Ignore: *cveIgnore, Hosts: hosts, Client: &http.Client{}, Logf: log.Printf}
+		mux.HandleFunc("GET /api/cve", func(w http.ResponseWriter, r *http.Request) {
+			reply(w, scanner.Summaries())
+		})
+		mux.HandleFunc("GET /api/cve/{name}", func(w http.ResponseWriter, r *http.Request) {
+			res, err := scanner.Result(r.PathValue("name"))
+			if errors.Is(err, fs.ErrNotExist) {
+				http.NotFound(w, r)
+				return
+			}
+			reply(w, res) // not scanned yet: an empty result, no path
+		})
+	}
 	for _, t := range targets {
 		u, err := url.Parse(t.URL)
 		if err != nil {
@@ -148,6 +178,9 @@ func main() {
 	log.Printf("listening on http://%s, polling %d agents every %s", ln.Addr(), len(targets), *interval)
 	go h.Run(context.Background(), *interval)
 	go acts.Follow(context.Background(), unitState(h), 15*time.Second)
+	if scanner != nil {
+		go scanner.Run(context.Background(), 10*time.Minute, 24*time.Hour)
+	}
 	if *ntfyFile != "" {
 		b, err := os.ReadFile(*ntfyFile)
 		if err != nil {

@@ -105,6 +105,7 @@ func main() {
 	mux.HandleFunc("GET /api/host", a.host)
 	mux.HandleFunc("GET /api/sizes", a.sizes)
 	mux.HandleFunc("GET /api/diff", a.diff)
+	mux.HandleFunc("GET /api/packages", a.packages)
 	mux.HandleFunc("GET /api/inputs", a.inputs)
 	mux.HandleFunc("GET /api/upgrade", a.upgrade)
 	mux.HandleFunc("GET /api/whoami", ts.WhoAmI(operators))
@@ -283,6 +284,34 @@ func (a *agent) diff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, diff.Compute(a1, a2))
+}
+
+// packages lists the name/version pairs in a system's closure (?of=, a
+// selector like /api/diff's; default "running"), for the hub's CVE scan.
+func (a *agent) packages(w http.ResponseWriter, r *http.Request) {
+	h, err := nixos.Read(nixos.Default)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	sel := r.URL.Query().Get("of")
+	if sel == "" {
+		sel = "running"
+	}
+	path, err := a.resolve(h, sel)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	c, err := a.store.Closure(r.Context(), path)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, struct {
+		Path     string       `json:"path"`
+		Packages []store.Name `json:"packages"`
+	}{path, c.Packages()})
 }
 
 // resolve is Host.Resolve, plus "build:<rev>" for a deploy's build.

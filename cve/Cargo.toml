@@ -1,0 +1,15 @@
+[package]
+name = "fleet-cve"
+version = "0.1.0"
+edition = "2024"
+description = "Match a NixOS closure's packages against the NVD CVE feeds"
+
+[[bin]]
+name = "fleet-cve"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }

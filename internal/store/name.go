@@ -1,6 +1,8 @@
 package store
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -43,4 +45,25 @@ func ParseName(base string) Name {
 		return Name{Pname: base[:j], Output: base[j+1:]}
 	}
 	return Name{Pname: base}
+}
+
+// Packages lists the closure's distinct name/version pairs, outputs
+// folded together, sorted. Paths without a version (config files, units)
+// are left out: nothing can be matched on them.
+func (c Closure) Packages() []Name {
+	seen := map[Name]bool{}
+	var out []Name
+	for base := range c {
+		n := ParseName(base)
+		n.Output = ""
+		if n.Version == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	slices.SortFunc(out, func(a, b Name) int {
+		return cmp.Or(strings.Compare(a.Pname, b.Pname), strings.Compare(a.Version, b.Version))
+	})
+	return out
 }

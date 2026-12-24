@@ -7,6 +7,8 @@ self: {
 }: let
   cfg = config.services.fleet-hub;
   alerts = cfg.alerts.ntfyUrlFile != null;
+  cve = cfg.cve.enable;
+  cveIgnore = pkgs.writeText "fleet-cve-ignore" (lib.concatLines cfg.cve.ignore);
 in {
   options.services.fleet-hub = {
     enable = lib.mkEnableOption "the Fleet hub";
@@ -121,6 +123,33 @@ in {
       };
     };
 
+    cve = {
+      enable = lib.mkEnableOption ''
+        CVE scans of each host's running system. The hub keeps an index of
+        the NVD CVE feeds in its state directory (the first update
+        downloads every year, about 300 MB; then a small feed daily), so
+        this lifts {option}`services.fleet-hub.networks` for the hub, like
+        alerts do
+      '';
+
+      package = lib.mkOption {
+        type = lib.types.package;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.cve;
+        defaultText = lib.literalExpression "fleet.packages.\${system}.cve";
+        description = "The fleet-cve package.";
+      };
+
+      ignore = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [];
+        example = ["CVE-2026-12345"];
+        description = ''
+          CVE ids not to report: false positives, or accepted risks. Name
+          matching between nixpkgs and the NVD is fuzzy, so expect a few.
+        '';
+      };
+    };
+
     firewallInterfaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -163,9 +192,17 @@ in {
             "-alert-state"
             "/var/lib/fleet-hub/alerts.json"
           ]
-          ++ lib.optionals (alerts && cfg.alerts.click != null) ["-alert-click" cfg.alerts.click]);
+          ++ lib.optionals (alerts && cfg.alerts.click != null) ["-alert-click" cfg.alerts.click]
+          ++ lib.optionals cve [
+            "-cve-dir"
+            "/var/lib/fleet-hub/cve"
+            "-cve-bin"
+            (lib.getExe cfg.cve.package)
+            "-cve-ignore"
+            "${cveIgnore}"
+          ]);
         LoadCredential = lib.mkIf alerts ["ntfy-url:${cfg.alerts.ntfyUrlFile}"];
-        # The activity log, and the alerts announced.
+        # The activity log, the alerts announced, the CVE index.
         StateDirectory = "fleet-hub";
         DynamicUser = true;
         Restart = "on-failure";
@@ -187,7 +224,7 @@ in {
         NoNewPrivileges = true;
         CapabilityBoundingSet = "";
         IPAddressDeny = "any";
-        IPAddressAllow = ["localhost"] ++ cfg.networks ++ lib.optional alerts "any";
+        IPAddressAllow = ["localhost"] ++ cfg.networks ++ lib.optional (alerts || cve) "any";
         # AF_UNIX: name resolution through nscd/resolved.
         RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];
         SystemCallArchitectures = "native";

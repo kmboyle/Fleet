@@ -242,6 +242,57 @@ export async function getFleet(): Promise<Fleet | null> {
 export const getActivity = (limit = 50, host?: string) =>
   get<ActivityEntry[]>(`/api/activity?limit=${limit}${host ? `&host=${encodeURIComponent(host)}` : ''}`)
 
+// The hub's CVE scans (internal/cve, with -cve-dir).
+
+export type CveFinding = {
+  pname: string
+  version: string
+  id: string
+  score?: number
+  /** "critical", "high", "medium", "low", or absent when unscored. */
+  severity?: string
+  published: string
+  summary: string
+}
+
+export type CveResult = {
+  host: string
+  /** The system scanned; absent until the first scan. */
+  path?: string
+  scanned?: string
+  /** When the hub's NVD index was refreshed. */
+  updated?: string
+  packages: number
+  findings: CveFinding[]
+  error?: string
+}
+
+export type CveSummary = {
+  host: string
+  path?: string
+  scanned?: string
+  updated?: string
+  total: number
+  severity: Record<string, number>
+  error?: string
+}
+
+/** Every host's CVE counts, or null when the hub doesn't scan. */
+export async function getCveSummaries(): Promise<CveSummary[] | null> {
+  const r = await fetch('/api/cve')
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error(`/api/cve: ${r.status} ${await r.text()}`)
+  return r.json()
+}
+
+/** One host's findings, worst first; null when the hub doesn't scan. */
+export async function getCve(host: string): Promise<CveResult | null> {
+  const r = await fetch(`/api/cve/${encodeURIComponent(host)}`)
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error(`CVE scan: ${r.status} ${await r.text()}`)
+  return r.json()
+}
+
 const diffs = new Map<string, Promise<Diff>>()
 
 /** One agent's API: at the root when the page is served by the agent,

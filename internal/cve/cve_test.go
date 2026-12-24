@@ -1,0 +1,114 @@
+package cve
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// fakeBin is a fleet-cve stand-in: update writes the index, scan reports
+// one finding per package named "curl" and records its stdin.
+const fakeBin = `#!/bin/sh
+dir=$3
+case $1 in
+update) echo x > "$dir/index.json.gz"; echo "42 advisories" >&2 ;;
+scan)
+  cat > "$dir/stdin.json"
+  if grep -q '"curl"' "$dir/stdin.json"; then
+    echo '{"updated":1,"findings":[{"pname":"curl","version":"8.10.0","id":"CVE-2026-10","score":7.5,"severity":"high","published":"2026-02-01","summary":"bug"}]}'
+  else
+    echo '{"updated":1,"findings":[]}'
+  fi
+  [ "$4" = --ignore ] && cp "$5" "$dir/ignore-seen"
+  ;;
+esac
+`
+
+func TestScanner(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fleet-cve")
+	if err := os.WriteFile(bin, []byte(fakeBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := "/nix/store/aaa-nixos-system-a"
+	calls := 0
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		json.NewEncoder(w).Encode(Packages{Path: path, Packages: []Package{{"curl", "8.10.0"}, {"bash", "5.3"}}})
+	}))
+	defer agent.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusBadGateway)
+	}))
+	defer down.Close()
+
+	ignore := filepath.Join(dir, "ignore")
+	os.WriteFile(ignore, []byte("CVE-2026-9\n"), 0o644)
+	s := &Scanner{
+		Bin: bin, Dir: dir, Ignore: ignore,
+		Hosts:  map[string]string{"desk": agent.URL, "pi": down.URL, "new": "http://127.0.0.1:1"},
+		Client: http.DefaultClient,
+		Logf:   t.Logf,
+	}
+
+	// No index yet: nothing scanned, and nothing asked.
+	s.ScanAll(context.Background())
+	if calls != 0 {
+		t.Fatalf("asked the agent %d times without an index", calls)
+	}
+	if _, err := s.Result("desk"); err != ErrNoScan {
+		t.Fatalf("Result before a scan: %v", err)
+	}
+	if _, err := s.Result("other"); err == nil {
+		t.Fatal("Result for an unknown host")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx, time.Hour, 24*time.Hour); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if r, err := s.Result("desk"); err == nil && r.Path != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no scan")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	r, _ := s.Result("desk")
+	if r.Path != path || r.Packages != 2 || len(r.Findings) != 1 || r.Findings[0].ID != "CVE-2026-10" || *r.Findings[0].Score != 7.5 {
+		t.Errorf("desk result = %+v", r)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "ignore-seen")); string(b) != "CVE-2026-9\n" {
+		t.Errorf("ignore file not passed: %q", b)
+	}
+	sum := s.Summaries()
+	if len(sum) != 3 || sum[0].Host != "desk" || sum[0].Total != 1 || sum[0].Severity["high"] != 1 {
+		t.Errorf("summaries = %+v", sum)
+	}
+	if sum[2].Host != "pi" || sum[2].Error == "" {
+		t.Errorf("pi should carry its error: %+v", sum[2])
+	}
+
+	// Same system, same index: the agent is asked, fleet-cve isn't run.
+	os.Remove(filepath.Join(dir, "stdin.json"))
+	s.ScanAll(context.Background())
+	if _, err := os.Stat(filepath.Join(dir, "stdin.json")); err == nil {
+		t.Error("rescanned an unchanged system")
+	}
+	// A new system is scanned again.
+	path = "/nix/store/bbb-nixos-system-b"
+	s.ScanAll(context.Background())
+	if r, _ := s.Result("desk"); r.Path != path {
+		t.Errorf("after a switch: %+v", r)
+	}
+}

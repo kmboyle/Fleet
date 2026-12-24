@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { agent, whoami, type Action, type Actions, type Build, type ConfigCommit, type Diff, type FleetHost, type Health, type Host, type Input } from './api'
+  import { agent, getCve, whoami, type Action, type CveResult, type Actions, type Build, type ConfigCommit, type Diff, type FleetHost, type Health, type Host, type Input } from './api'
   import Activity from './Activity.svelte'
   import BlockyPanel from './BlockyPanel.svelte'
+  import Cves from './Cves.svelte'
   import { useCommands, type Command } from './commands.svelte'
   import DiffView from './DiffView.svelte'
   import { age, ago, date, days, duration } from './format'
@@ -193,9 +194,25 @@
 
   // The right column is two tabs, so a long package list doesn't bury the
   // inputs. Both stay mounted so the diff's filter and tab survive a switch.
-  type Panel = 'changes' | 'inputs'
+  type Panel = 'changes' | 'inputs' | 'cves'
   let panel = $state<Panel>('changes')
-  const panels: Panel[] = ['changes', 'inputs']
+
+  // CVEs come from the hub's scan (only through a hub that scans; null
+  // otherwise). The hub rescans when the system changes, so poll slowly.
+  let cve = $state.raw<CveResult | null>(null)
+  $effect(() => {
+    if (!name) return
+    const n = name
+    const load = () =>
+      getCve(n)
+        .then((r) => (cve = r))
+        .catch(() => {})
+    load()
+    const t = setInterval(load, 60_000)
+    return () => clearInterval(t)
+  })
+  const panels = $derived<Panel[]>(cve ? ['changes', 'inputs', 'cves'] : ['changes', 'inputs'])
+  const severeCves = $derived(cve?.findings.filter((f) => f.severity === 'critical' || f.severity === 'high').length ?? 0)
   const changeCount = $derived(diff ? diff.updated.length + diff.added.length + diff.removed.length : undefined)
   const staleInputs = $derived(
     inputs.filter((i) => !i.follows && i.lastModified && age(days(i.lastModified)).key === 'stale').length,
@@ -210,6 +227,7 @@
       { id: `${id}:changes`, title: 'Show changes', group, keywords: 'diff tab', run: () => (panel = 'changes') },
       { id: `${id}:inputs`, title: 'Show flake inputs', group, keywords: 'tab lock', run: () => (panel = 'inputs') },
     ]
+    if (cve) cmds.push({ id: `${id}:cves`, title: 'Show CVEs', group, keywords: 'tab vulnerabilities security nvd', run: () => (panel = 'cves') })
     if (host.booted.path && host.booted.path !== host.running.path)
       cmds.push({
         id: `${id}:since-boot`,
@@ -369,6 +387,24 @@
               <span class="tally">{inputs.length}</span>
             {/if}
           </button>
+          {#if cve}
+            <button
+              id="tab-cves"
+              role="tab"
+              aria-selected={panel === 'cves'}
+              aria-controls="panel-cves"
+              tabindex={panel === 'cves' ? 0 : -1}
+              class:active={panel === 'cves'}
+              onclick={() => (panel = 'cves')}
+            >
+              CVEs
+              {#if severeCves}
+                <span class="tally stale" title="{severeCves} critical or high">{cve.findings.length}</span>
+              {:else if cve.scanned}
+                <span class="tally">{cve.findings.length}</span>
+              {/if}
+            </button>
+          {/if}
         </div>
 
         <div id="panel-changes" role="tabpanel" aria-labelledby="tab-changes" hidden={panel !== 'changes'}>
@@ -385,6 +421,11 @@
         <div id="panel-inputs" role="tabpanel" aria-labelledby="tab-inputs" hidden={panel !== 'inputs'}>
           <Inputs {inputs} runningVersion={host.running.nixosVersion} />
         </div>
+        {#if cve}
+          <div id="panel-cves" role="tabpanel" aria-labelledby="tab-cves" hidden={panel !== 'cves'}>
+            <Cves result={cve} />
+          </div>
+        {/if}
       </div>
     </div>
     {#if name}

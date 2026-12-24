@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -65,5 +66,20 @@ func TestDiskCache(t *testing.T) {
 	}
 	if _, err := os.Stat(s.file("/nix/store/ccc-z-3")); err == nil {
 		t.Error("kept a collected path")
+	}
+}
+
+func TestPackages(t *testing.T) {
+	c := Closure{
+		"2lgg8jqyzjp60svh7kmp39kqwnig31p2-util-linux-2.42.4-bin": {},
+		"3lgg8jqyzjp60svh7kmp39kqwnig31p2-util-linux-2.42.4":     {},
+		"4lgg8jqyzjp60svh7kmp39kqwnig31p2-curl-8.11.1":           {},
+		"5lgg8jqyzjp60svh7kmp39kqwnig31p2-etc":                   {},
+		"6lgg8jqyzjp60svh7kmp39kqwnig31p2-curl-8.10.0-dev":       {},
+	}
+	got := c.Packages()
+	want := []Name{{"curl", "8.10.0", ""}, {"curl", "8.11.1", ""}, {"util-linux", "2.42.4", ""}}
+	if !slices.Equal(got, want) {
+		t.Errorf("Packages() = %v, want %v", got, want)
 	}
 }

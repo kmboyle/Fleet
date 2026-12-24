@@ -51,6 +51,17 @@
         '';
         meta.mainProgram = "fleet-hub";
       };
+      # Matches package lists against the NVD CVE feeds; the hub runs it
+      # (services.fleet-hub.cve).
+      cve = pkgs.rustPlatform.buildRustPackage {
+        pname = "fleet-cve";
+        version = "0.1.0";
+        src = ./cve;
+        cargoLock.lockFile = ./cve/Cargo.lock;
+        nativeBuildInputs = [pkgs.pkg-config];
+        buildInputs = [pkgs.openssl];
+        meta.mainProgram = "fleet-cve";
+      };
       default = agent;
     });
 
@@ -60,7 +71,7 @@
 
     devShells = forAllSystems (pkgs: {
       default = pkgs.mkShell {
-        packages = with pkgs; [go gopls nodejs jq];
+        packages = with pkgs; [go gopls nodejs jq cargo rustc rust-analyzer clippy rustfmt];
       };
     });
 

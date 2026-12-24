@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { agent, whoami, type Action, type Actions, type Fleet, type FleetHost, type Started, type Upgrade } from './api'
+  import { agent, getCveSummaries, whoami, type Action, type CveSummary, type Actions, type Fleet, type FleetHost, type Started, type Upgrade } from './api'
   import { useCommands } from './commands.svelte'
   import Activity from './Activity.svelte'
   import { ago, duration } from './format'
@@ -16,6 +16,29 @@
 
   let actions = $state<Record<string, Actions>>({})
   let job = $state.raw<Job | null>(null)
+
+  // CVE counts per host, when the hub scans (null otherwise).
+  let cves = $state.raw<Record<string, CveSummary> | null>(null)
+  $effect(() => {
+    const load = () =>
+      getCveSummaries()
+        .then((list) => (cves = list && Object.fromEntries(list.map((c) => [c.host, c]))))
+        .catch(() => {})
+    load()
+    const t = setInterval(load, 60_000)
+    return () => clearInterval(t)
+  })
+  function cveBadge(c?: CveSummary): { key: string; text: string; title: string } | null {
+    if (!c?.scanned) return null
+    if (!c.total) return { key: 'ok', text: 'no known CVEs', title: 'No NVD CVE matches the running system\'s packages' }
+    const severe = (c.severity.critical ?? 0) + (c.severity.high ?? 0)
+    const parts = ['critical', 'high', 'medium', 'low', ''].filter((s) => c.severity[s]).map((s) => `${c.severity[s]} ${s || 'unscored'}`)
+    return {
+      key: severe ? 'bad' : 'quiet',
+      text: severe ? `${c.total} CVEs · ${severe} high+` : `${c.total} CVEs`,
+      title: `${parts.join(', ')}. Matched by name and version: some may be patched in nixpkgs.`,
+    }
+  }
   const api = (name: string) => agent(`/api/hosts/${encodeURIComponent(name)}`)
 
   // Refreshed with the overview, so a running action shows on its card.
@@ -231,6 +254,10 @@
           {#if aheadOfLock(h)}
             <span class="badge info" title="Built from a lock with {h.locked?.rev} ({h.locked?.date})">ahead of its lock</span>
           {/if}
+          {#if cveBadge(cves?.[h.name])}
+            {@const b = cveBadge(cves?.[h.name])!}
+            <a class="badge {b.key}" href="#/hosts/{encodeURIComponent(h.name)}" title={b.title}>{b.text}</a>
+          {/if}
           {#if h.rebootPending && h.kernelChanged}
             <span class="badge warn">reboot for the new kernel</span>
           {:else if h.rebootPending}
@@ -386,6 +413,17 @@
   .badge.info {
     background: var(--accent-soft);
     color: var(--accent-text);
+  }
+  a.badge {
+    text-decoration: none;
+  }
+  .badge.bad {
+    background: var(--remove-soft);
+    color: var(--remove);
+  }
+  .badge.ok {
+    background: var(--add-soft);
+    color: var(--add);
   }
   .badge.quiet {
     background: var(--surface-2);
