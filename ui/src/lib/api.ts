@@ -125,6 +125,22 @@ export type Blocky = {
 /** A configuration commit, numbered by its place on the branch. */
 export type ConfigCommit = { rev: string; revCount: number; committed?: number; host: string }
 
+/** One thing an operator did through the hub (internal/activity). */
+export type ActivityEntry = {
+  id: number
+  time: number
+  /** Tailscale identity: "node (login)", or "node [tags]". */
+  who: string
+  host: string
+  kind: 'action' | 'build' | 'deploy' | 'rollback' | 'blocky'
+  /** Action name, ref or revision, generation, "pause 5m" or "resume". */
+  target: string
+  outcome: 'running' | 'success' | 'failed' | 'refused' | 'unknown'
+  detail?: string
+  finished?: number
+  unit?: string
+}
+
 export type Fleet = {
   hosts: FleetHost[]
   newest: Nixpkgs | null
@@ -221,6 +237,9 @@ export async function getFleet(): Promise<Fleet | null> {
   if (!r.ok) throw new Error(`/api/fleet: ${r.status} ${await r.text()}`)
   return r.json()
 }
+
+/** The hub's activity log, newest first. */
+export const getActivity = (limit = 50) => get<ActivityEntry[]>(`/api/activity?limit=${limit}`)
 
 const diffs = new Map<string, Promise<Diff>>()
 

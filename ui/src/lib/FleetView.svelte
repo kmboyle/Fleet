@@ -1,6 +1,7 @@
 <script lang="ts">
   import { agent, whoami, type Action, type Actions, type Fleet, type FleetHost, type Started, type Upgrade } from './api'
   import { useCommands } from './commands.svelte'
+  import Activity from './Activity.svelte'
   import { ago, duration } from './format'
   import { healthLine } from './health'
   import RunDialog, { dangerous, type Job } from './RunDialog.svelte'
@@ -275,6 +276,8 @@
     </li>
   {/each}
 </ul>
+
+<Activity />
 
 {#if job}
   <RunDialog {job} onclose={() => (job = null)} />

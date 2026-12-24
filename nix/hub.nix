@@ -149,6 +149,8 @@ in {
             "${cfg.address}:${toString cfg.port}"
             "-interval"
             cfg.interval
+            "-activity-state"
+            "/var/lib/fleet-hub/activity.json"
           ]
           ++ lib.concatLists (lib.mapAttrsToList (name: url: ["-host" "${name}=${url}"]) cfg.hosts)
           ++ lib.optionals (cfg.flakeLock != null) ["-flake-lock" "${cfg.flakeLock}"]
@@ -163,7 +165,8 @@ in {
           ]
           ++ lib.optionals (alerts && cfg.alerts.click != null) ["-alert-click" cfg.alerts.click]);
         LoadCredential = lib.mkIf alerts ["ntfy-url:${cfg.alerts.ntfyUrlFile}"];
-        StateDirectory = lib.mkIf alerts "fleet-hub";
+        # The activity log, and the alerts announced.
+        StateDirectory = "fleet-hub";
         DynamicUser = true;
         Restart = "on-failure";
 

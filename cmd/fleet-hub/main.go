@@ -3,7 +3,9 @@
 //	fleet-hub -host name=url [-host name=url ...] [-addr localhost:8088]
 //	          [-flake-lock path] [-interval 1m] [-ui dir] [-operator name ...]
 //	          [-ntfy-url-file path [-alert-after 3m] [-alert-state path] [-alert-click url]]
+//	          [-activity-state path]
 //
+//	GET  /api/activity?limit=50   what operators did through the hub, newest first
 //	GET  /api/fleet               every host: reachable, generation, nixpkgs,
 //	                              reboot pending, last upgrade, behind
 //	GET  /api/whoami              the caller's tailnet identity, and whether it's an operator
@@ -15,6 +17,10 @@
 // host not answering, a failed unit, a watched unit down, once each has
 // lasted -alert-after, and again when it clears.
 //
+// Each operator POST is kept in an activity log (in -activity-state, if
+// given, across restarts): who, which host, what, and how it ended; for a
+// started unit, the hub asks the agent until the run ends.
+//
 // The agent sees the hub as the caller, so it has to list the hub (or its
 // owner) among its own operators. The hub names the operator it acted for
 // in X-Fleet-Operator, for the agent's log.
@@ -25,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -33,9 +40,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/kmboyle/fleet/internal/action"
+	"github.com/kmboyle/fleet/internal/activity"
 	"github.com/kmboyle/fleet/internal/alert"
 	"github.com/kmboyle/fleet/internal/flakelock"
 	"github.com/kmboyle/fleet/internal/hub"
@@ -75,6 +85,7 @@ func main() {
 	alertAfter := flag.Duration("alert-after", 3*time.Minute, "how long a problem lasts before it's announced")
 	alertState := flag.String("alert-state", "", "file to remember announced problems in, across restarts")
 	alertClick := flag.String("alert-click", "", "URL to open when an alert is tapped (the hub's page)")
+	activityState := flag.String("activity-state", "", "file to keep the activity log in, across restarts")
 	flag.Parse()
 	if len(targets) == 0 {
 		log.Fatal("no agents: pass -host name=url")
@@ -91,6 +102,17 @@ func main() {
 	ts := tailnet.New(*socket)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/whoami", ts.WhoAmI(operators))
+	acts := &activity.Log{Path: *activityState, Logf: log.Printf}
+	if err := acts.Load(); err != nil {
+		log.Fatalf("activity: %v", err)
+	}
+	mux.HandleFunc("GET /api/activity", func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		if err != nil || n <= 0 {
+			n = 50
+		}
+		reply(w, acts.Recent(min(n, 500)))
+	})
 	mux.HandleFunc("GET /api/fleet", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, hub.Summarize(h.Targets, h.Snapshots(), readLock(*lock)))
 	})
@@ -112,7 +134,7 @@ func main() {
 			r.Out.Header.Del("Sec-Fetch-Site")
 		}}
 		mux.Handle("GET "+prefix+"/", http.StripPrefix(prefix, proxy))
-		mux.Handle("POST "+prefix+"/", ts.Guard(operators, http.StripPrefix(prefix, proxy)))
+		mux.Handle("POST "+prefix+"/", ts.Guard(operators, http.StripPrefix(prefix, acts.Record(t.Name, proxy))))
 	}
 	if *ui != "" {
 		mux.Handle("/", http.FileServer(http.Dir(*ui)))
@@ -124,6 +146,7 @@ func main() {
 	}
 	log.Printf("listening on http://%s, polling %d agents every %s", ln.Addr(), len(targets), *interval)
 	go h.Run(context.Background(), *interval)
+	go acts.Follow(context.Background(), unitState(h), 15*time.Second)
 	if *ntfyFile != "" {
 		b, err := os.ReadFile(*ntfyFile)
 		if err != nil {
@@ -147,6 +170,40 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Print("stopped")
+}
+
+// unitState asks a host's agent how a unit it started is doing.
+func unitState(h *hub.Hub) activity.UnitState {
+	urls := map[string]string{}
+	for _, t := range h.Targets {
+		urls[t.Name] = t.URL
+	}
+	return func(ctx context.Context, host, unit string) (action.State, error) {
+		var s action.State
+		base, ok := urls[host]
+		if !ok {
+			return s, activity.ErrUnknownUnit
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/unit?unit="+url.QueryEscape(unit), nil)
+		if err != nil {
+			return s, err
+		}
+		resp, err := h.Client.Do(req)
+		if err != nil {
+			return s, err
+		}
+		defer resp.Body.Close()
+		switch resp.StatusCode {
+		case http.StatusOK:
+			return s, json.NewDecoder(resp.Body).Decode(&s)
+		case http.StatusNotFound:
+			return s, activity.ErrUnknownUnit
+		default:
+			return s, fmt.Errorf("%s /api/unit: %s", host, resp.Status)
+		}
+	}
 }
 
 // readLock reads the reference flake.lock on every request, so a pull of
