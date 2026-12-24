@@ -106,14 +106,38 @@ func (s *Scanner) indexTime() time.Time {
 	return fi.ModTime()
 }
 
+// binFile remembers which fleet-cve last updated the index.
+func (s *Scanner) binFile() string { return filepath.Join(s.Dir, "fleet-cve.path") }
+
+// bin is fleet-cve's resolved path: a new build has a new store path.
+func (s *Scanner) bin() string {
+	p, err := exec.LookPath(s.Bin)
+	if err != nil {
+		return s.Bin
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
 // Run updates the index when it's older than updateEvery (or missing),
-// and checks every host for changes every checkEvery, until ctx ends.
+// or was last updated by another fleet-cve (which may read the feeds
+// differently, and rebuilds the index then), and checks every host for
+// changes every checkEvery, until ctx ends.
 func (s *Scanner) Run(ctx context.Context, checkEvery, updateEvery time.Duration) {
+	last, _ := os.ReadFile(s.binFile())
+	newBin := string(last) != s.bin()
 	for {
-		if t := s.indexTime(); time.Since(t) >= updateEvery {
+		if t := s.indexTime(); newBin || time.Since(t) >= updateEvery {
 			if err := s.Update(ctx); err != nil {
 				s.Logf("cve update: %v", err)
+			} else if newBin {
+				if err := os.WriteFile(s.binFile(), []byte(s.bin()), 0o644); err != nil {
+					s.Logf("cve: %v", err)
+				}
 			}
+			newBin = false
 		}
 		s.ScanAll(ctx)
 		select {

@@ -20,6 +20,9 @@ use crate::feed::{Advisory, Entry};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Index {
+    /// The `feed::FORMAT` it was built with; 0 before there was one.
+    #[serde(default)]
+    pub format: u32,
     /// Unix seconds of the last full update and of the last update.
     pub full: u64,
     pub updated: u64,
@@ -110,6 +113,7 @@ impl<'de, F: Fn(&Advisory) -> bool> Visitor<'de> for Filtered<'_, F> {
         let mut index = Index::default();
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
+                "format" => index.format = map.next_value()?,
                 "full" => index.full = map.next_value()?,
                 "updated" => index.updated = map.next_value()?,
                 "advisories" => index.advisories = map.next_value_seed(Advisories(self.0))?,

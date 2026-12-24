@@ -16,7 +16,7 @@ import (
 const fakeBin = `#!/bin/sh
 dir=$3
 case $1 in
-update) echo x > "$dir/index.json.gz"; echo "42 advisories" >&2 ;;
+update) echo x > "$dir/index.json.gz"; echo u >> "$dir/updates"; echo "42 advisories" >&2 ;;
 scan)
   cat > "$dir/stdin.json"
   if grep -q '"curl"' "$dir/stdin.json"; then
@@ -110,5 +110,55 @@ func TestScanner(t *testing.T) {
 	s.ScanAll(context.Background())
 	if r, _ := s.Result("desk"); r.Path != path {
 		t.Errorf("after a switch: %+v", r)
+	}
+}
+
+// A fleet-cve other than the one that last updated the index (a deploy
+// with new feed rules) updates it right away, not a day later.
+func TestUpdatesForNewBin(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fleet-cve")
+	if err := os.WriteFile(bin, []byte(fakeBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scans := make(chan struct{}, 10)
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(Packages{Path: "/nix/store/aaa", Packages: []Package{{"bash", "5.3"}}})
+		scans <- struct{}{}
+	}))
+	defer agent.Close()
+	s := &Scanner{Bin: bin, Dir: dir, Hosts: map[string]string{"desk": agent.URL}, Client: http.DefaultClient, Logf: t.Logf}
+
+	// One pass of Run: it updates if it's going to, then scans.
+	pass := func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { s.Run(ctx, time.Hour, 24*time.Hour); close(done) }()
+		select {
+		case <-scans:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no scan")
+		}
+		cancel()
+		<-done
+	}
+	updates := func() int {
+		b, _ := os.ReadFile(filepath.Join(dir, "updates"))
+		return len(b) / 2
+	}
+
+	pass() // no index
+	pass() // fresh index, same fleet-cve
+	if n := updates(); n != 1 {
+		t.Fatalf("%d updates, want 1", n)
+	}
+	other := filepath.Join(dir, "fleet-cve-2")
+	if err := os.WriteFile(other, []byte(fakeBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.Bin = other
+	pass()
+	if n := updates(); n != 2 {
+		t.Fatalf("%d updates after a new fleet-cve, want 2", n)
 	}
 }

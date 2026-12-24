@@ -194,18 +194,36 @@ struct AffectedVersion {
 
 const SUMMARY_MAX: usize = 280;
 
+/// Bump when the reading of the feeds changes, so `update` rebuilds an
+/// index made the old way instead of only applying the latest changes.
+/// 1: CPE rules win over the CNA's; commit and RPM-epoch versions skipped;
+/// "before X-rc1" is "before X"; no default "affected" without exceptions.
+pub const FORMAT: u32 = 1;
+
 fn convert(c: Cve) -> Entry {
     if c.vuln_status == "Rejected" {
         return Entry::Drop(c.id);
     }
-    let mut rules = cpe_rules(&c.configurations);
-    rules.extend(
-        c.affected
-            .iter()
-            .flat_map(|a| &a.affected_data)
-            .filter_map(affected_rule),
-    );
-    let rules: Vec<Rule> = rules.into_iter().filter_map(sharpen).collect();
+    let mut rules: Vec<Rule> = cpe_rules(&c.configurations)
+        .into_iter()
+        .filter_map(sharpen)
+        .collect();
+    // NVD's analysts write the CPE ranges after reading the CNA's, and fix
+    // what the CNA left open or odd ("2.7 and later", "before 5.42.3-RC1",
+    // "before <commit>"). Where both name a product, the CPE rule wins.
+    let cna: Vec<Rule> = c
+        .affected
+        .iter()
+        .flat_map(|a| &a.affected_data)
+        .filter_map(affected_rule)
+        .filter_map(sharpen)
+        .filter(|r| {
+            !r.products
+                .iter()
+                .any(|p| rules.iter().any(|c| c.products.contains(p)))
+        })
+        .collect();
+    rules.extend(cna);
     if rules.is_empty() {
         return Entry::Drop(c.id);
     }
@@ -235,6 +253,12 @@ fn sharpen(mut rule: Rule) -> Option<Rule> {
     rule.ranges
         .retain(|r| !(r.affected && r.from.is_none() && r.to.is_none()));
     let bounded = |r: &Range| r.from.is_some() || r.to.is_some();
+    // "Affected by default" with only affected ranges listed ("< 2.4.0")
+    // would make the fixed release affected too; the default means
+    // something only next to unaffected exceptions (the kernel's shape).
+    if rule.default_affected && rule.ranges.iter().all(|r| r.affected) {
+        rule.default_affected = false;
+    }
     let affected = rule.ranges.iter().any(|r| r.affected);
     let default_with_exceptions =
         rule.default_affected && rule.ranges.iter().any(|r| !r.affected && bounded(r));
@@ -378,6 +402,37 @@ fn below_wildcard(end: &str) -> Option<String> {
     })
 }
 
+/// A git commit id, short or full: 7+ hex digits with a letter among them.
+fn commit_like(v: &str) -> bool {
+    v.len() >= 7
+        && v.chars().all(|c| c.is_ascii_hexdigit())
+        && v.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// An RPM version with an epoch, "0:2.4.0-1.el10_2": a distro's build
+/// (Red Hat lists its own next to upstream's), not comparable to upstream
+/// versions.
+fn rpm_epoch(v: &str) -> bool {
+    v.split_once(':')
+        .is_some_and(|(e, _)| !e.is_empty() && e.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// "5.42.3-RC1" as an exclusive end means "before 5.42.3": nixpkgs ships
+/// releases, and by `compareVersions` 5.42.3 < 5.42.3-RC1, so the fixed
+/// release itself would count as affected.
+fn before_prerelease(end: &str) -> &str {
+    let Some((head, tail)) = end.rsplit_once(['-', '~']) else {
+        return end;
+    };
+    let tag = tail.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let pre = ["rc", "alpha", "beta", "pre", "a", "b"];
+    if pre.iter().any(|p| tag.eq_ignore_ascii_case(p)) {
+        head
+    } else {
+        end
+    }
+}
+
 /// The CNA's view of one product. Skips git-commit ranges (the kernel CNA
 /// lists both commits and releases; the releases are kept) and wildcards
 /// other than "*" and "x.y.*".
@@ -409,7 +464,18 @@ fn affected_rule(a: &AffectedData) -> Option<Rule> {
             "unaffected" => false,
             _ => continue,
         };
-        if v.version_type.as_deref() == Some("git") {
+        // Commits outside versionType "git" too ("before 9cc451b…"), and
+        // distro builds.
+        if v.version_type.as_deref() == Some("git")
+            || [
+                Some(&v.version),
+                v.less_than.as_ref(),
+                v.less_than_or_equal.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|s| commit_like(s) || rpm_epoch(s))
+        {
             continue;
         }
         let range = match (&v.less_than, &v.less_than_or_equal) {
@@ -423,9 +489,15 @@ fn affected_rule(a: &AffectedData) -> Option<Rule> {
                         }),
                         None => continue,
                     },
-                    e => Some(Bound {
-                        version: e.into(),
-                        inclusive: v.less_than.is_none(),
+                    e => Some(match &v.less_than {
+                        Some(_) => Bound {
+                            version: before_prerelease(e).into(),
+                            inclusive: false,
+                        },
+                        None => Bound {
+                            version: e.into(),
+                            inclusive: true,
+                        },
                     }),
                 };
                 Range {
@@ -501,6 +573,13 @@ mod tests {
                {"version": "0", "lessThan": "6.0", "versionType": "semver", "status": "unaffected"},
                {"version": "6.1.50", "lessThanOrEqual": "6.1.*", "versionType": "semver", "status": "unaffected"},
                {"version": "6.12", "status": "unaffected"}
+             ]},
+            {"vendor": "curl", "product": "curl", "defaultStatus": "unaffected",
+             "versions": [{"version": "7.0", "lessThan": "*", "versionType": "semver", "status": "affected"}]},
+            {"vendor": "perl", "product": "perl", "defaultStatus": "unaffected",
+             "versions": [
+               {"version": "5.41.0", "lessThan": "5.42.3-RC1", "versionType": "custom", "status": "affected"},
+               {"version": "0.11.0", "lessThan": "9cc451b91b74", "versionType": "custom", "status": "affected"}
              ]}
           ]}]
         }},
@@ -582,6 +661,18 @@ mod tests {
                         },
                     ],
                 },
+                // the CNA's "curl 7.0 and later" is gone: NVD's CPE rule
+                // names curl too. The commit range is skipped, and
+                // "before 5.42.3-RC1" is "before 5.42.3".
+                Rule {
+                    products: vec!["perl".into()],
+                    default_affected: false,
+                    ranges: vec![Range {
+                        from: b("5.41.0", true),
+                        to: b("5.42.3", false),
+                        affected: true
+                    }],
+                },
             ]
         );
     }
@@ -620,6 +711,37 @@ mod tests {
         );
         // the kernel's shape: affected by default, fixed versions listed
         assert!(sharpen(rule(true, vec![fixed])).is_some());
+        // affected by default, only affected versions listed: the default
+        // goes ("acl < 2.4.0" mustn't match 2.4.0)
+        let below = Range {
+            from: None,
+            to: b("2.4.0", false),
+            affected: true,
+        };
+        assert_eq!(
+            sharpen(rule(true, vec![below.clone()])),
+            Some(rule(false, vec![below]))
+        );
+    }
+
+    #[test]
+    fn commits_and_prereleases() {
+        assert!(commit_like("9cc451b91b74ba470fd72bd48c121e9f33d24c99"));
+        assert!(commit_like("deadbee"));
+        assert!(!commit_like("20230101"));
+        assert!(!commit_like("1.2.3"));
+        assert!(!commit_like("cafe"));
+
+        assert!(rpm_epoch("0:2.4.0-1.el10_2"));
+        assert!(!rpm_epoch("2.4.0"));
+        assert!(!rpm_epoch(":x"));
+
+        assert_eq!(before_prerelease("5.42.3-RC1"), "5.42.3");
+        assert_eq!(before_prerelease("2.0-beta.2"), "2.0");
+        assert_eq!(before_prerelease("1.4~rc2"), "1.4");
+        assert_eq!(before_prerelease("2.44-79"), "2.44-79");
+        assert_eq!(before_prerelease("1.0-ubuntu1"), "1.0-ubuntu1");
+        assert_eq!(before_prerelease("3.0"), "3.0");
     }
 
     #[test]

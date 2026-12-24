@@ -92,9 +92,18 @@ fn update(a: &Args) -> Result<()> {
     let path = a.dir.join("index.json.gz");
     let t = now();
     let mut index = match Index::load(&path)? {
-        Some(i) if !a.full && t.saturating_sub(i.updated) < INCREMENTAL_MAX => i,
+        Some(i)
+            if !a.full
+                && i.format == feed::FORMAT
+                && t.saturating_sub(i.updated) < INCREMENTAL_MAX =>
+        {
+            i
+        }
+        // Missing, too old to catch up, or built by an older reading of the
+        // feeds: start over.
         _ => {
             let mut i = Index {
+                format: feed::FORMAT,
                 full: t,
                 ..Index::default()
             };
