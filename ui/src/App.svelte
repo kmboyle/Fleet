@@ -86,7 +86,7 @@
   <HostView />
 {:else if mode === 'hub' && hostName}
   {#key hostName}
-    <HostView base="/api/hosts/{hostName}" behind={fleetHost} newest={fleet?.config}>
+    <HostView base="/api/hosts/{hostName}" name={hostName} behind={fleetHost} newest={fleet?.config}>
       {#snippet nav()}
         <a class="back" href="#/">← Fleet</a>
       {/snippet}

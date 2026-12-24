@@ -3,13 +3,15 @@
   import { ago, date } from './format'
 
   // What operators did through the hub, newest first: who, where, what,
-  // and how it ended. The hub follows started runs until they end.
+  // and how it ended. The hub follows started runs until they end. With
+  // host, just that host's (on its page).
+  let { host }: { host?: string } = $props()
   let entries = $state.raw<ActivityEntry[]>()
   let error = $state('')
   let limit = $state(10)
 
   const load = () =>
-    getActivity(limit + 1)
+    getActivity(limit + 1, host)
       .then((e) => {
         entries = e
         error = ''
@@ -59,15 +61,17 @@
   {#if error && !entries}
     <p class="muted small">Can't load the activity log: {error}</p>
   {:else if entries && !entries.length}
-    <p class="muted small">Nothing yet. Actions, builds, deploys and rollbacks run from Fleet show up here.</p>
+    <p class="muted small">
+      Nothing yet. Actions, builds, deploys and rollbacks run from Fleet{host ? ` on ${host}` : ''} show up here.
+    </p>
   {:else if entries}
     <ol class="card">
       {#each shown as e (e.id)}
         <li class={e.outcome}>
           <i aria-hidden="true"></i>
           <span class="what">
-            <b>{what(e)}</b> on
-            <a class="mono" href="#/hosts/{encodeURIComponent(e.host)}">{e.host}</a>
+            <b>{what(e)}</b>
+            {#if !host}on <a class="mono" href="#/hosts/{encodeURIComponent(e.host)}">{e.host}</a>{/if}
             <span class="muted">by <span title={e.who}>{node(e.who)}</span></span>
           </span>
           <span class="outcome" title={e.unit}>

@@ -154,13 +154,16 @@ func (l *Log) update(e Entry) {
 	}
 }
 
-// Recent returns up to n entries, newest first.
-func (l *Log) Recent(n int) []Entry {
+// Recent returns up to n entries, newest first: all hosts' when host is
+// "", else that host's.
+func (l *Log) Recent(n int, host string) []Entry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := make([]Entry, 0, min(n, len(l.entries)))
 	for i := len(l.entries) - 1; i >= 0 && len(out) < n; i-- {
-		out = append(out, l.entries[i])
+		if host == "" || l.entries[i].Host == host {
+			out = append(out, l.entries[i])
+		}
 	}
 	return out
 }

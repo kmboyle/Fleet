@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import { agent, whoami, type Action, type Actions, type Build, type ConfigCommit, type Diff, type FleetHost, type Health, type Host, type Input } from './api'
+  import Activity from './Activity.svelte'
   import BlockyPanel from './BlockyPanel.svelte'
   import { useCommands, type Command } from './commands.svelte'
   import DiffView from './DiffView.svelte'
@@ -11,7 +12,7 @@
   import Timeline, { type Selection } from './Timeline.svelte'
 
   // base: where the agent's API is; nav: a way back to the fleet, through
-  // the hub. Through the hub, behind is this host's entry in /api/fleet and
+  // the hub; name: the hub's name for the host, for its activity log. Through the hub, behind is this host's entry in /api/fleet and
   // newest the fleet's newest configuration commit: the agent alone can't
   // know how many commits it is behind.
   let {
@@ -19,7 +20,8 @@
     nav,
     behind,
     newest,
-  }: { base?: string; nav?: Snippet; behind?: FleetHost; newest?: ConfigCommit | null } = $props()
+    name,
+  }: { base?: string; nav?: Snippet; behind?: FleetHost; newest?: ConfigCommit | null; name?: string } = $props()
   // The parent remounts this view (a #key block) when base changes.
   // svelte-ignore state_referenced_locally
   const api = agent(base)
@@ -202,13 +204,15 @@
   useCommands(() => {
     if (!host) return []
     const group = host.hostname
+    // Ids by the hub's name for the host (the overview's), else its own.
+    const id = name ?? host.hostname
     const cmds: Command[] = [
-      { id: 'host:changes', title: 'Show changes', group, keywords: 'diff tab', run: () => (panel = 'changes') },
-      { id: 'host:inputs', title: 'Show flake inputs', group, keywords: 'tab lock', run: () => (panel = 'inputs') },
+      { id: `${id}:changes`, title: 'Show changes', group, keywords: 'diff tab', run: () => (panel = 'changes') },
+      { id: `${id}:inputs`, title: 'Show flake inputs', group, keywords: 'tab lock', run: () => (panel = 'inputs') },
     ]
     if (host.booted.path && host.booted.path !== host.running.path)
       cmds.push({
-        id: 'host:since-boot',
+        id: `${id}:since-boot`,
         title: 'Changes since boot',
         group,
         keywords: 'diff booted',
@@ -221,11 +225,11 @@
     const ops: Command[] = []
     if (latest && latest.path !== host.running.path) {
       const b = latest
-      ops.push({ id: 'host:deploy', title: `Review & deploy ${short(b.rev)}`, group, danger: true, run: () => (job = deployJob(b)) })
+      ops.push({ id: `${id}:deploy`, title: `Review & deploy ${short(b.rev)}`, group, danger: true, run: () => (job = deployJob(b)) })
     }
-    if (actions.deploy) ops.push({ id: 'host:build', title: 'Build latest', group, keywords: 'head', run: buildHead })
+    if (actions.deploy) ops.push({ id: `${id}:build`, title: 'Build latest', group, keywords: 'head', run: buildHead })
     for (const a of actions.actions)
-      ops.push({ id: `host:action:${a.name}`, title: a.name, group, keywords: a.unit, danger: dangerous(a), run: () => run(a) })
+      ops.push({ id: `${id}:action:${a.name}`, title: a.name, group, keywords: a.unit, danger: dangerous(a), run: () => run(a) })
     return [...ops, ...cmds]
   })
 
@@ -383,6 +387,9 @@
         </div>
       </div>
     </div>
+    {#if name}
+      <Activity host={name} />
+    {/if}
   {/if}
 </main>
 

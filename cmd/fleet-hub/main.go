@@ -6,6 +6,7 @@
 //	          [-activity-state path]
 //
 //	GET  /api/activity?limit=50   what operators did through the hub, newest first
+//	                              (&host=name: one host's)
 //	GET  /api/fleet               every host: reachable, generation, nixpkgs,
 //	                              reboot pending, last upgrade, behind
 //	GET  /api/whoami              the caller's tailnet identity, and whether it's an operator
@@ -111,7 +112,7 @@ func main() {
 		if err != nil || n <= 0 {
 			n = 50
 		}
-		reply(w, acts.Recent(min(n, 500)))
+		reply(w, acts.Recent(min(n, 500), r.URL.Query().Get("host")))
 	})
 	mux.HandleFunc("GET /api/fleet", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, hub.Summarize(h.Targets, h.Snapshots(), readLock(*lock)))

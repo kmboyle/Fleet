@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { allCommands, search, type Command } from './commands.svelte'
+  import { allCommands, remember, search, withRecent, type Command } from './commands.svelte'
 
   // Ctrl+K (⌘K on a Mac) anywhere: type to filter what the page offers,
   // arrows to move, Enter to run. Dangerous commands open the same
@@ -12,7 +12,8 @@
   let active = $state(0)
   // Taken when the palette opens: the page's state then is what it offers.
   let commands = $state.raw<Command[]>([])
-  const shown = $derived(search(commands, query))
+  // Recent first while nothing is typed; typing searches everything.
+  const shown = $derived(query.trim() ? search(commands, query) : withRecent(commands))
 
   // Keep the highlight on the list as it narrows.
   $effect(() => {
@@ -31,6 +32,7 @@
   function run(c: Command | undefined) {
     if (!c) return
     dialog.close()
+    remember(c)
     c.run()
   }
 

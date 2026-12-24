@@ -103,13 +103,15 @@
             title: 'Build latest everywhere',
             group: 'Fleet',
             hint: buildable.map((h) => h.name).join(', '),
+            instant: true,
             run: buildEverywhere,
           },
         ]
       : []),
     ...fleet.hosts.flatMap((h) =>
       (h.reachable && actions[h.name]?.actions ? actions[h.name].actions : []).map((a) => ({
-        id: `fleet:${h.name}:${a.name}`,
+        // The host page's id for it, so Recent is shared.
+        id: `${h.name}:action:${a.name}`,
         title: `${a.name} on ${h.name}`,
         group: 'Actions',
         hint: busy(a) ? 'running' : undefined,

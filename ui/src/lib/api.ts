@@ -238,8 +238,9 @@ export async function getFleet(): Promise<Fleet | null> {
   return r.json()
 }
 
-/** The hub's activity log, newest first. */
-export const getActivity = (limit = 50) => get<ActivityEntry[]>(`/api/activity?limit=${limit}`)
+/** The hub's activity log, newest first; one host's when host is given. */
+export const getActivity = (limit = 50, host?: string) =>
+  get<ActivityEntry[]>(`/api/activity?limit=${limit}${host ? `&host=${encodeURIComponent(host)}` : ''}`)
 
 const diffs = new Map<string, Promise<Diff>>()
 

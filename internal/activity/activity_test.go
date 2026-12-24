@@ -56,7 +56,7 @@ func TestRecord(t *testing.T) {
 			t.Error("reply not passed through")
 		}
 	}
-	got := l.Recent(10)
+	got := l.Recent(10, "")
 	if len(got) != 3 {
 		t.Fatalf("got %d entries, want 3: %+v", len(got), got)
 	}
@@ -117,7 +117,7 @@ func TestCheck(t *testing.T) {
 	l.Check(context.Background(), state, now)
 
 	byID := map[int64]Entry{}
-	for _, e := range l.Recent(100) {
+	for _, e := range l.Recent(100, "") {
 		byID[e.ID] = e
 	}
 	for _, c := range []struct {
@@ -155,7 +155,7 @@ func TestKeepAndReload(t *testing.T) {
 	if err := l2.Load(); err != nil {
 		t.Fatal(err)
 	}
-	got := l2.Recent(10)
+	got := l2.Recent(10, "")
 	if len(got) != 3 || got[0].Target != "e" || got[2].Target != "c" {
 		t.Fatalf("reloaded %+v", got)
 	}
@@ -166,5 +166,22 @@ func TestKeepAndReload(t *testing.T) {
 	// No file yet is an empty log.
 	if err := (&Log{Path: filepath.Join(t.TempDir(), "none.json")}).Load(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestRecentByHost(t *testing.T) {
+	l := &Log{}
+	for _, h := range []string{"a", "b", "a", "b", "a"} {
+		l.Add(Entry{Host: h})
+	}
+	got := l.Recent(2, "a")
+	if len(got) != 2 || got[0].ID != 5 || got[1].ID != 3 {
+		t.Errorf("Recent(2, a) = %+v", got)
+	}
+	if got := l.Recent(10, "b"); len(got) != 2 {
+		t.Errorf("Recent(10, b): %d entries", len(got))
+	}
+	if got := l.Recent(10, "c"); len(got) != 0 {
+		t.Errorf("Recent(10, c): %d entries", len(got))
 	}
 }
