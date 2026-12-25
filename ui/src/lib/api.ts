@@ -253,6 +253,8 @@ export type CveFinding = {
   severity?: string
   published: string
   summary: string
+  /** The oldest release the advisory says is fixed, if it names one. */
+  fixed?: string
 }
 
 export type CveResult = {
@@ -272,8 +274,11 @@ export type CveSummary = {
   path?: string
   scanned?: string
   updated?: string
+  /** Distinct CVEs, not findings: one CVE in three ffmpeg versions is one. */
   total: number
   severity: Record<string, number>
+  /** Critical or high CVEs with a fixed release named: an upgrade clears them. */
+  fixable: number
   error?: string
 }
 

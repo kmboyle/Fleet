@@ -31,13 +31,19 @@
   function cveBadge(c?: CveSummary): { key: string; text: string; title: string } | null {
     if (!c?.scanned) return null
     if (!c.total) return { key: 'ok', text: 'no known CVEs', title: 'No NVD CVE matches the running system\'s packages' }
+    // Lead with what an upgrade would clear: critical or high CVEs with a
+    // fixed release out. The rest (no fix yet, medium, unscored) is in the
+    // tooltip and the host's CVEs tab.
     const severe = (c.severity.critical ?? 0) + (c.severity.high ?? 0)
+    const fixable = c.fixable ?? 0
     const parts = ['critical', 'high', 'medium', 'low', ''].filter((s) => c.severity[s]).map((s) => `${c.severity[s]} ${s || 'unscored'}`)
-    return {
-      key: severe ? 'bad' : 'quiet',
-      text: severe ? `${c.total} CVEs · ${severe} high+` : `${c.total} CVEs`,
-      title: `${parts.join(', ')}. Matched by name and version: some may be patched in nixpkgs.`,
-    }
+    const title =
+      `${c.total} CVEs: ${parts.join(', ')}. ` +
+      (severe ? `${fixable} of the ${severe} critical or high have a fixed release out. ` : '') +
+      'Matched by name and version: some may be patched in nixpkgs.'
+    if (fixable) return { key: 'bad', text: `${fixable} high+ CVEs fixed upstream`, title }
+    if (severe) return { key: 'quiet', text: `${severe} high+ CVEs, no fix yet`, title }
+    return { key: 'quiet', text: `${c.total} CVEs, none high`, title }
   }
   const api = (name: string) => agent(`/api/hosts/${encodeURIComponent(name)}`)
 

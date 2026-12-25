@@ -74,6 +74,28 @@ impl Rule {
         }
         self.ranges.iter().any(|r| r.affected && r.contains(v)) || self.default_affected
     }
+
+    /// The oldest release after `v` the rule says is fixed, for a `v` it
+    /// affects: the exclusive end of an affected range holding `v`, or the
+    /// inclusive start of a later unaffected one (the kernel lists one per
+    /// stable branch: 6.18.69, 7.3.10, 7.4). None when nothing is known
+    /// to be fixed yet.
+    pub fn fixed_after(&self, v: &str) -> Option<&str> {
+        let ends = self
+            .ranges
+            .iter()
+            .filter(|r| r.affected && r.contains(v))
+            .filter_map(|r| r.to.as_ref().filter(|t| !t.inclusive));
+        let starts = self
+            .ranges
+            .iter()
+            .filter(|r| !r.affected)
+            .filter_map(|r| r.from.as_ref().filter(|f| f.inclusive));
+        ends.chain(starts)
+            .map(|b| b.version.as_str())
+            .filter(|f| version::compare(f, v).is_gt())
+            .min_by(|a, b| version::compare(a, b))
+    }
 }
 
 /// Product names from NVD ("OATH Toolkit", "linux_kernel") and nixpkgs
@@ -190,5 +212,44 @@ mod tests {
         };
         assert!(rule.affects("1.9"));
         assert!(!rule.affects("2.0"));
+    }
+
+    #[test]
+    fn rule_fixed_after() {
+        // The kernel's shape: affected by default, a fix per stable branch.
+        let fixed_from = |v: &str| Range {
+            from: b(v, true),
+            to: b(&format!("{v}.999"), false),
+            affected: false,
+        };
+        let rule = Rule {
+            products: vec!["linux".into()],
+            default_affected: true,
+            ranges: vec![
+                fixed_from("6.18.69"),
+                fixed_from("7.3.10"),
+                Range {
+                    from: b("7.4", true),
+                    to: None,
+                    affected: false,
+                },
+            ],
+        };
+        assert_eq!(rule.fixed_after("6.18.68"), Some("6.18.69"));
+        assert_eq!(rule.fixed_after("7.3.2"), Some("7.3.10"));
+
+        // An affected range's exclusive end; an inclusive end says nothing
+        // about which release fixed it.
+        let rule = |inclusive| Rule {
+            products: vec!["curl".into()],
+            default_affected: false,
+            ranges: vec![Range {
+                from: b("7.0", true),
+                to: b("8.11.1", inclusive),
+                affected: true,
+            }],
+        };
+        assert_eq!(rule(false).fixed_after("8.10.0"), Some("8.11.1"));
+        assert_eq!(rule(true).fixed_after("8.10.0"), None);
     }
 }

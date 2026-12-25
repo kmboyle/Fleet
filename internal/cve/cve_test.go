@@ -162,3 +162,20 @@ func TestUpdatesForNewBin(t *testing.T) {
 		t.Fatalf("%d updates after a new fleet-cve, want 2", n)
 	}
 }
+
+func TestSummarizeCountsCves(t *testing.T) {
+	r := Result{Findings: []Finding{
+		// one CVE in two ffmpeg versions, fixed for both
+		{Pname: "ffmpeg", Version: "8.1.3", ID: "CVE-1", Severity: "high", Fixed: "9.1"},
+		{Pname: "ffmpeg", Version: "9.0.2", ID: "CVE-1", Severity: "high", Fixed: "9.1"},
+		// fixed for one version but not the other: not fixable
+		{Pname: "ffmpeg", Version: "8.1.3", ID: "CVE-2", Severity: "critical", Fixed: "8.1.4"},
+		{Pname: "ffmpeg", Version: "9.0.2", ID: "CVE-2", Severity: "critical"},
+		{Pname: "linux", Version: "6.18.68", ID: "CVE-3", Fixed: "6.18.69"},
+		{Pname: "curl", Version: "8.10.0", ID: "CVE-4", Severity: "medium", Fixed: "8.11.1"},
+	}}
+	s := r.Summarize()
+	if s.Total != 4 || s.Fixable != 1 || s.Severity["high"] != 1 || s.Severity["critical"] != 1 || s.Severity[""] != 1 || s.Severity["medium"] != 1 {
+		t.Errorf("summary = %+v", s)
+	}
+}

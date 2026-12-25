@@ -212,7 +212,9 @@
     return () => clearInterval(t)
   })
   const panels = $derived<Panel[]>(cve ? ['changes', 'inputs', 'cves'] : ['changes', 'inputs'])
-  const severeCves = $derived(cve?.findings.filter((f) => f.severity === 'critical' || f.severity === 'high').length ?? 0)
+  // Distinct CVEs: one in three ffmpeg versions counts once.
+  const cveIds = $derived(new Set(cve?.findings.map((f) => f.id)).size)
+  const severeCves = $derived(new Set(cve?.findings.filter((f) => f.severity === 'critical' || f.severity === 'high').map((f) => f.id)).size)
   const changeCount = $derived(diff ? diff.updated.length + diff.added.length + diff.removed.length : undefined)
   const staleInputs = $derived(
     inputs.filter((i) => !i.follows && i.lastModified && age(days(i.lastModified)).key === 'stale').length,
@@ -399,9 +401,9 @@
             >
               CVEs
               {#if severeCves}
-                <span class="tally stale" title="{severeCves} critical or high">{cve.findings.length}</span>
+                <span class="tally stale" title="{severeCves} critical or high">{cveIds}</span>
               {:else if cve.scanned}
-                <span class="tally">{cve.findings.length}</span>
+                <span class="tally">{cveIds}</span>
               {/if}
             </button>
           {/if}

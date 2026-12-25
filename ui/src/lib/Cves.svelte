@@ -13,34 +13,68 @@
     return i < 0 ? order.length : i
   }
 
+  // One entry per CVE and package: a CVE in three installed ffmpeg
+  // versions is one problem, with what fixes it in each.
+  type Cve = Omit<CveFinding, 'version' | 'fixed'> & { fixes: { version: string; fixed?: string }[] }
+  type Group = { pname: string; versions: string[]; worst?: string; cves: Cve[]; fixable: number }
+
+  const unscored = $derived(new Set(result.findings.filter((f) => !f.severity).map((f) => f.id)).size)
+  let showUnscored = $state(false)
+
   const filtered = $derived.by(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-    if (!words.length) return result.findings
     return result.findings.filter((f) => {
-      const text = `${f.pname} ${f.version} ${f.id} ${f.severity ?? ''} ${f.summary}`.toLowerCase()
+      if (!f.severity && !showUnscored) return false
+      const text = `${f.pname} ${f.version} ${f.id} ${f.severity ?? ''} ${f.fixed ?? ''} ${f.summary}`.toLowerCase()
       return words.every((w) => text.includes(w))
     })
   })
 
-  type Group = { key: string; pname: string; version: string; worst?: string; findings: CveFinding[] }
-  // Findings arrive worst first, so a group's first finding is its worst
-  // and groups keep that order.
+  const severe = (s?: string) => s === 'critical' || s === 'high'
+  const fixedEverywhere = (c: Cve) => c.fixes.every((x) => x.fixed)
+
+  // Findings arrive worst first, so a group's first CVE is its worst and
+  // groups keep that order.
   const groups = $derived.by(() => {
-    const byKey = new Map<string, Group>()
+    const byName = new Map<string, Group & { byId: Map<string, Cve> }>()
     for (const f of filtered) {
-      const key = `${f.pname} ${f.version}`
-      let g = byKey.get(key)
-      if (!g) byKey.set(key, (g = { key, pname: f.pname, version: f.version, worst: f.severity, findings: [] }))
-      g.findings.push(f)
+      let g = byName.get(f.pname)
+      if (!g) byName.set(f.pname, (g = { pname: f.pname, versions: [], worst: f.severity, cves: [], fixable: 0, byId: new Map() }))
+      if (!g.versions.includes(f.version)) g.versions.push(f.version)
+      let c = g.byId.get(f.id)
+      if (!c) {
+        const { version: _v, fixed: _f, ...rest } = f
+        g.byId.set(f.id, (c = { ...rest, fixes: [] }))
+        g.cves.push(c)
+      }
+      c.fixes.push({ version: f.version, fixed: f.fixed })
     }
-    return [...byKey.values()].sort((a, b) => rank(a.worst) - rank(b.worst))
+    for (const g of byName.values()) {
+      g.fixable = g.cves.filter((c) => severe(c.severity) && fixedEverywhere(c)).length
+      g.versions.sort()
+    }
+    return [...byName.values()].sort((a, b) => rank(a.worst) - rank(b.worst))
   })
 
+  // Distinct CVEs by severity.
   const counts = $derived.by(() => {
+    const sev = new Map<string, string>()
+    for (const f of result.findings) sev.set(f.id, f.severity ?? '')
     const c: Record<string, number> = {}
-    for (const f of result.findings) c[f.severity ?? ''] = (c[f.severity ?? ''] ?? 0) + 1
-    return order.filter((s) => c[s]).map((s) => ({ severity: s, n: c[s] }))
+    for (const s of sev.values()) c[s] = (c[s] ?? 0) + 1
+    return order.filter((s) => s && c[s]).map((s) => ({ severity: s, n: c[s] }))
   })
+
+  // "fixed in 9.1"; per version when the group has versions the CVE
+  // doesn't hit, or the fixes differ.
+  function fixText(c: Cve, g: Group): string {
+    const known = new Set(c.fixes.map((x) => x.fixed ?? ''))
+    if (known.size === 1 && c.fixes.length === g.versions.length) {
+      const [f] = known
+      return f ? `fixed in ${f}` : 'no fixed release named'
+    }
+    return c.fixes.map((x) => `${x.version} → ${x.fixed ?? 'no fix named'}`).join(', ')
+  }
 
   const seconds = (iso?: string) => (iso ? Date.parse(iso) / 1000 : undefined)
   const nvd = (id: string) => `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(id)}`
@@ -68,8 +102,14 @@
       <div class="tools">
         <div class="counts">
           {#each counts as c (c.severity)}
-            <span class="sev {c.severity || 'none'}">{c.n} {c.severity || 'unscored'}</span>
+            <span class="sev {c.severity}">{c.n} {c.severity}</span>
           {/each}
+          {#if unscored}
+            <label class="small muted unscored">
+              <input type="checkbox" bind:checked={showUnscored} />
+              {unscored} unscored
+            </label>
+          {/if}
         </div>
         <input type="search" placeholder="Filter: package, CVE, words…" aria-label="Filter CVEs" bind:value={query} />
       </div>
@@ -78,31 +118,34 @@
         check before acting, and add false positives to <code>services.fleet-hub.cve.ignore</code>.
       </p>
       <ul class="groups">
-        {#each groups as g (g.key)}
+        {#each groups as g (g.pname)}
           <li>
-            <button class="group" aria-expanded={!!open[g.key]} onclick={() => (open[g.key] = !open[g.key])}>
+            <button class="group" aria-expanded={!!open[g.pname]} onclick={() => (open[g.pname] = !open[g.pname])}>
               <span class="sev dot {g.worst || 'none'}" title={g.worst || 'unscored'}></span>
               <span class="mono">{g.pname}</span>
-              <span class="muted mono">{g.version}</span>
-              <span class="n small muted">{g.findings.length} CVE{g.findings.length === 1 ? '' : 's'}</span>
+              <span class="muted mono">{g.versions.join(', ')}</span>
+              <span class="n small muted">
+                {g.cves.length} CVE{g.cves.length === 1 ? '' : 's'}{#if g.fixable}{' · '}<span class="fixable">{g.fixable} high+ fixed upstream</span>{/if}
+              </span>
             </button>
-            {#if open[g.key]}
+            {#if open[g.pname]}
               <ul class="findings">
-                {#each g.findings as f (f.id)}
+                {#each g.cves as c (c.id)}
                   <li>
                     <div class="row">
-                      <a class="mono" href={nvd(f.id)} target="_blank" rel="noreferrer">{f.id}</a>
-                      <span class="sev {f.severity || 'none'}">{f.score?.toFixed(1) ?? '–'} {f.severity ?? 'unscored'}</span>
-                      <span class="small muted">{f.published}</span>
+                      <a class="mono" href={nvd(c.id)} target="_blank" rel="noreferrer">{c.id}</a>
+                      <span class="sev {c.severity || 'none'}">{c.score?.toFixed(1) ?? '–'} {c.severity ?? 'unscored'}</span>
+                      <span class="small" class:muted={!fixedEverywhere(c)} class:fix={fixedEverywhere(c)}>{fixText(c, g)}</span>
+                      <span class="small muted">{c.published}</span>
                     </div>
-                    <p class="small">{f.summary}</p>
+                    <p class="small">{c.summary}</p>
                   </li>
                 {/each}
               </ul>
             {/if}
           </li>
         {:else}
-          <li class="muted small">Nothing matches “{query}”.</li>
+          <li class="muted small">{query ? `Nothing matches “${query}”.` : 'Only unscored CVEs: tick “unscored” to see them.'}</li>
         {/each}
       </ul>
     {:else}
@@ -141,7 +184,7 @@
     flex-wrap: wrap;
     gap: 0.35rem;
   }
-  input {
+  input[type="search"] {
     flex: 1 1 12rem;
     max-width: 18rem;
     font: inherit;
@@ -235,6 +278,19 @@
   }
   .findings p {
     margin: 0.15rem 0 0;
+  }
+  .unscored {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    cursor: pointer;
+  }
+  .unscored input {
+    margin: 0;
+  }
+  .fixable,
+  .fix {
+    color: var(--add);
   }
   .clean {
     margin: 0.75rem 0 0;

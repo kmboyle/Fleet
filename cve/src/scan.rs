@@ -27,6 +27,9 @@ pub struct Finding {
     pub severity: Option<String>,
     pub published: String,
     pub summary: String,
+    /// The oldest release the advisory says is fixed, if it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<String>,
 }
 
 /// nixpkgs names whose NVD product name differs. Extend as false
@@ -123,6 +126,7 @@ pub fn scan(index: &Index, packages: &[Package], ignore: &HashSet<String>) -> Ve
                     severity: a.severity.clone(),
                     published: a.published.clone(),
                     summary: a.summary.clone(),
+                    fixed: rule.fixed_after(&p.version).map(String::from),
                 });
             }
         }

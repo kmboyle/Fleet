@@ -33,6 +33,8 @@ type Finding struct {
 	Severity  string   `json:"severity,omitempty"`
 	Published string   `json:"published"`
 	Summary   string   `json:"summary"`
+	// The oldest release the advisory says is fixed ("": none named yet).
+	Fixed string `json:"fixed,omitempty"`
 }
 
 // Result is a host's latest scan.
@@ -49,22 +51,47 @@ type Result struct {
 	Error string `json:"error,omitempty"`
 }
 
-// Summary is a Result without the findings: counts by severity.
+// Summary is a Result without the findings. It counts CVEs, not
+// findings: one CVE in three installed ffmpeg versions is one.
 type Summary struct {
-	Host     string         `json:"host"`
-	Path     string         `json:"path,omitempty"`
-	Scanned  time.Time      `json:"scanned,omitzero"`
-	Updated  time.Time      `json:"updated,omitzero"`
-	Total    int            `json:"total"`
+	Host    string    `json:"host"`
+	Path    string    `json:"path,omitempty"`
+	Scanned time.Time `json:"scanned,omitzero"`
+	Updated time.Time `json:"updated,omitzero"`
+	Total   int       `json:"total"`
+	// By severity ("" for unscored).
 	Severity map[string]int `json:"severity"`
-	Error    string         `json:"error,omitempty"`
+	// Critical or high, with a fixed release named for every affected
+	// version: the ones an upgrade can clear.
+	Fixable int    `json:"fixable"`
+	Error   string `json:"error,omitempty"`
 }
 
-// Summarize counts r's findings by severity ("" for unscored).
+// Summarize counts r's CVEs by severity, and the fixable ones.
 func (r Result) Summarize() Summary {
-	s := Summary{Host: r.Host, Path: r.Path, Scanned: r.Scanned, Updated: r.Updated, Total: len(r.Findings), Severity: map[string]int{}, Error: r.Error}
+	s := Summary{Host: r.Host, Path: r.Path, Scanned: r.Scanned, Updated: r.Updated, Severity: map[string]int{}, Error: r.Error}
+	type cve struct {
+		severity string
+		fixed    bool
+	}
+	seen := map[string]*cve{}
+	var ids []string
 	for _, f := range r.Findings {
-		s.Severity[f.Severity]++
+		c, ok := seen[f.ID]
+		if !ok {
+			c = &cve{severity: f.Severity, fixed: true}
+			seen[f.ID] = c
+			ids = append(ids, f.ID)
+		}
+		c.fixed = c.fixed && f.Fixed != ""
+	}
+	s.Total = len(ids)
+	for _, id := range ids {
+		c := seen[id]
+		s.Severity[c.severity]++
+		if c.fixed && (c.severity == "critical" || c.severity == "high") {
+			s.Fixable++
+		}
 	}
 	return s
 }
