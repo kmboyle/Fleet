@@ -199,6 +199,7 @@
 <dialog bind:this={dialog} onclose={onclose} aria-labelledby="run-title">
   <form method="dialog" class="top">
     <h2 id="run-title">{job.title}</h2>
+    <a class="help" href="/guide/#{job.activation ? 'deploy' : job.diff ? 'rollback' : 'run-dialog'}" target="_blank" title="What this dialog shows, in the guide">?</a>
     <button class="x" aria-label="Close">✕</button>
   </form>
 
@@ -331,6 +332,23 @@
   h2 {
     margin: 0;
     font-size: 1.15rem;
+  }
+  .help {
+    margin-left: auto;
+    display: grid;
+    place-items: center;
+    width: 1.4rem;
+    height: 1.4rem;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .help:hover {
+    border-color: var(--accent);
+    color: var(--accent-text);
   }
   .x {
     border: 0;

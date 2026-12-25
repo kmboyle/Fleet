@@ -1,0 +1,425 @@
+/* Fleet's guide. Colours follow the app's (ui/src/app.css). */
+:root {
+  --bg: #f5f7fb;
+  --surface: #ffffff;
+  --surface-2: #eef2f8;
+  --text: #141a26;
+  --muted: #5d6b82;
+  --border: #dde3ee;
+  --accent: #3b5ba9;
+  --accent-soft: #e4ebfa;
+  --accent-text: #2c4687;
+  --add: #15803d;
+  --add-soft: #dcf5e4;
+  --remove: #b91c1c;
+  --remove-soft: #fde4e4;
+  --change: #a16207;
+  --change-soft: #fdf3d6;
+  --ok: #0f766e;
+  --mark: #e8590c;
+  --radius: 12px;
+  --shadow: 0 1px 2px rgb(20 26 38 / 0.05), 0 4px 16px rgb(20 26 38 / 0.06);
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, monospace;
+
+  color-scheme: light dark;
+  font-family: var(--sans);
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f131b;
+    --surface: #171c27;
+    --surface-2: #1f2633;
+    --text: #e8edf6;
+    --muted: #94a0b5;
+    --border: #2a3242;
+    --accent: #7ea2f0;
+    --accent-soft: #1d2a47;
+    --accent-text: #a9c1f7;
+    --add: #4ade80;
+    --add-soft: #143222;
+    --remove: #f87171;
+    --remove-soft: #3a1717;
+    --change: #facc15;
+    --change-soft: #352c0c;
+    --ok: #2dd4bf;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.25);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-padding-top: 1.5rem;
+}
+
+body {
+  margin: 0;
+  line-height: 1.6;
+}
+
+a {
+  color: var(--accent-text);
+}
+
+code,
+kbd,
+.mono {
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+code {
+  padding: 0.05rem 0.3rem;
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+
+kbd {
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 3rem;
+  max-width: 1300px;
+  margin: 0 auto;
+  padding: clamp(1rem, 3vw, 2rem);
+}
+
+@media (max-width: 960px) {
+  .layout {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+}
+
+/* Table of contents */
+nav.toc {
+  position: sticky;
+  top: 1.5rem;
+  align-self: start;
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
+  font-size: 0.9rem;
+}
+@media (max-width: 960px) {
+  nav.toc {
+    position: static;
+    max-height: none;
+  }
+}
+.toc .back {
+  display: inline-block;
+  margin-bottom: 1.25rem;
+  text-decoration: none;
+}
+.toc .back:hover {
+  text-decoration: underline;
+}
+.toc h2 {
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.toc ol {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+.toc li a {
+  display: block;
+  padding: 0.2rem 0.6rem;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  text-decoration: none;
+}
+.toc li a:hover {
+  color: var(--text);
+  border-left-color: var(--accent);
+}
+
+/* Content */
+main {
+  max-width: 62rem;
+  min-width: 0;
+}
+main > header h1 {
+  margin: 0 0 0.25rem;
+  font-size: clamp(1.8rem, 4vw, 2.4rem);
+  letter-spacing: -0.02em;
+}
+.lede {
+  margin: 0 0 2rem;
+  font-size: 1.1rem;
+  color: var(--muted);
+}
+section {
+  margin-bottom: 3.5rem;
+}
+h2 {
+  margin: 0 0 0.75rem;
+  padding-top: 0.5rem;
+  font-size: 1.5rem;
+  letter-spacing: -0.01em;
+}
+h3 {
+  margin: 1.75rem 0 0.5rem;
+  font-size: 1.1rem;
+}
+p,
+li {
+  max-width: 46rem;
+}
+h2 a.anchor,
+h3 a.anchor {
+  margin-left: 0.4rem;
+  color: var(--border);
+  text-decoration: none;
+  visibility: hidden;
+}
+h2:hover a.anchor,
+h3:hover a.anchor {
+  visibility: visible;
+}
+
+figure {
+  margin: 1.25rem 0 1.5rem;
+}
+figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+figure.narrow img {
+  max-width: min(100%, 40rem);
+}
+figcaption {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* Numbered notes matching the orange markers on the screenshots */
+ol.marks {
+  counter-reset: mark;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+ol.marks > li {
+  counter-increment: mark;
+  position: relative;
+  margin: 0 0 0.55rem;
+  padding-left: 2.1rem;
+}
+ol.marks > li::before {
+  content: counter(mark);
+  position: absolute;
+  left: 0;
+  top: 0.15rem;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: var(--mark);
+  color: #fff;
+  font: 700 0.75rem/1.4rem var(--sans);
+  text-align: center;
+}
+
+.callout {
+  max-width: 46rem;
+  margin: 1rem 0;
+  padding: 0.7rem 1rem;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 0.95rem;
+}
+.callout.warn {
+  border-left-color: var(--change);
+  background: var(--change-soft);
+}
+.callout p {
+  margin: 0.3rem 0;
+}
+
+/* The app's little badges, for text that names them */
+.badge {
+  padding: 0.05rem 0.45rem;
+  border-radius: 6px;
+  font-size: 0.82em;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.badge.warn {
+  background: var(--change-soft);
+  color: var(--change);
+}
+.badge.bad {
+  background: var(--remove-soft);
+  color: var(--remove);
+}
+.badge.info {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.badge.quiet {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.badge.ok {
+  background: var(--add-soft);
+  color: var(--add);
+}
+.add {
+  color: var(--add);
+}
+.remove {
+  color: var(--remove);
+}
+.change {
+  color: var(--change);
+}
+
+table.ref {
+  width: 100%;
+  max-width: 50rem;
+  margin: 1rem 0;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+@media (max-width: 640px) {
+  table.ref {
+    display: block;
+    overflow-x: auto;
+  }
+  table.ref .badge {
+    white-space: normal;
+  }
+}
+table.ref th,
+table.ref td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+table.ref th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+pre {
+  max-width: 50rem;
+  overflow-x: auto;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+pre code {
+  padding: 0;
+  background: none;
+}
+
+/* Diagrams: inline SVG drawn with the page's colours */
+.diagram {
+  max-width: 50rem;
+  margin: 1.25rem 0 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--sans);
+}
+.diagram .box {
+  fill: var(--surface-2);
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+.diagram .box.hub {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+.diagram .box.ext {
+  fill: none;
+  stroke: var(--muted);
+  stroke-dasharray: 5 4;
+}
+.diagram .zone {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 8 6;
+  opacity: 0.6;
+}
+.diagram .t {
+  fill: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+.diagram .s {
+  fill: var(--muted);
+  font-size: 12.5px;
+}
+.diagram .m {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.diagram .z {
+  fill: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.diagram .line {
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  fill: none;
+}
+.diagram .line.ext {
+  stroke-dasharray: 5 4;
+}
+.diagram .arrow {
+  fill: var(--muted);
+}
+.diagram .step {
+  fill: var(--accent);
+}
+.diagram .step-n {
+  fill: var(--surface);
+  font-size: 13px;
+  font-weight: 700;
+}
+.diagram .gate {
+  fill: var(--change-soft);
+  stroke: var(--change);
+  stroke-width: 1.5;
+}

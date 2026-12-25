@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fleet guide</title>
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+    <link rel="stylesheet" href="guide.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <nav class="toc" aria-label="Contents">
+        <a class="back" href="../">← Back to Fleet</a>
+        <h2>Start here</h2>
+        <ol>
+          <li><a href="#what">What Fleet is</a></li>
+          <li><a href="#operators">Who can press buttons</a></li>
+        </ol>
+        <h2>Reading</h2>
+        <ol>
+          <li><a href="#overview">The fleet overview</a></li>
+          <li><a href="#host">A host's page</a></li>
+          <li><a href="#timeline">The timeline</a></li>
+          <li><a href="#diffs">Diffs and sizes</a></li>
+          <li><a href="#inputs">Flake inputs and “behind”</a></li>
+          <li><a href="#cves">CVEs</a></li>
+          <li><a href="#health">Services and DNS blocking</a></li>
+          <li><a href="#activity">Activity</a></li>
+        </ol>
+        <h2>Doing</h2>
+        <ol>
+          <li><a href="#run-dialog">The run dialog</a></li>
+          <li><a href="#actions">Upgrade and reboot</a></li>
+          <li><a href="#deploy">Build → review → deploy</a></li>
+          <li><a href="#build-everywhere">Build latest everywhere</a></li>
+          <li><a href="#rollback">Rolling back</a></li>
+          <li><a href="#palette">Ctrl+K</a></li>
+          <li><a href="#alerts">Phone alerts</a></li>
+        </ol>
+        <h2>Help</h2>
+        <ol>
+          <li><a href="#recipes">Common tasks</a></li>
+          <li><a href="#setup">Turning features on</a></li>
+        </ol>
+      </nav>
+
+      <main>
+        <header>
+          <h1>Fleet guide</h1>
+          <p class="lede">
+            What each screen shows, and how to update, deploy, roll back and reboot your NixOS hosts from it.
+          </p>
+        </header>
+
+        <!-- ───────────────────────────── What ───────────────────────────── -->
+        <section id="what">
+          <h2>What Fleet is <a class="anchor" href="#what" aria-hidden="true">#</a></h2>
+          <p>
+            Fleet is for someone who runs a few NixOS machines on a Tailscale tailnet, such as a desktop, a home server
+            and a Raspberry Pi. It answers the questions you'd otherwise SSH in for:
+          </p>
+          <ul>
+            <li>What is each host running, and is it up to date with my configuration?</li>
+            <li>What changed between two generations, or since the last boot? Did a package grow?</li>
+            <li>How old are my flake inputs? Which known CVEs affect the packages I run?</li>
+            <li>Are my services up?</li>
+          </ul>
+          <p>
+            Operators can also act on a host from the page: run its upgrade, build and deploy a new configuration,
+            switch back to an older generation, or reboot it. You see what each of these will change before you
+            confirm, and you watch its log while it runs.
+          </p>
+
+          <h3>How the pieces fit</h3>
+          <p>
+            Every host runs a small <b>agent</b> that reads its own system profiles and journal. One host also runs the
+            <b>hub</b>. The hub polls the agents every minute, serves this web app and keeps the activity log. It can
+            also scan for CVEs and send alerts. Your browser only ever talks to the hub, and the hub talks to the agents
+            for it.
+          </p>
+          <div class="diagram" role="img" aria-label="Your browser talks to the hub over Tailscale. The hub polls the agent on every host and proxies their pages and actions. Outside the tailnet, the hub downloads NVD CVE feeds and sends alerts through ntfy.">
+            <svg viewBox="0 0 800 440" aria-hidden="true">
+              <defs>
+                <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path class="arrow" d="M0,0 L10,5 L0,10 z" />
+                </marker>
+              </defs>
+              <rect class="zone" x="6" y="8" width="788" height="318" rx="16" />
+              <text class="z" x="22" y="32">your tailnet</text>
+
+              <rect class="box" x="22" y="140" width="160" height="84" rx="10" />
+              <text class="t" x="102" y="174" text-anchor="middle">Your browser</text>
+              <text class="s" x="102" y="196" text-anchor="middle">laptop, phone, …</text>
+
+              <rect class="box hub" x="262" y="116" width="216" height="132" rx="12" />
+              <text class="t" x="370" y="146" text-anchor="middle">fleet-hub</text>
+              <text class="m" x="370" y="166" text-anchor="middle">:8088</text>
+              <text class="s" x="370" y="190" text-anchor="middle">the overview, host pages</text>
+              <text class="s" x="370" y="208" text-anchor="middle">activity log, CVE scans</text>
+              <text class="s" x="370" y="226" text-anchor="middle">alerts</text>
+
+              <rect class="box" x="572" y="44" width="200" height="72" rx="10" />
+              <text class="t" x="672" y="74" text-anchor="middle">fleet-agent</text>
+              <text class="s" x="672" y="96" text-anchor="middle">desktop · :8087</text>
+              <rect class="box" x="572" y="146" width="200" height="72" rx="10" />
+              <text class="t" x="672" y="176" text-anchor="middle">fleet-agent</text>
+              <text class="s" x="672" y="198" text-anchor="middle">Raspberry Pi · :8087</text>
+              <rect class="box" x="572" y="248" width="200" height="72" rx="10" />
+              <text class="t" x="672" y="278" text-anchor="middle">fleet-agent</text>
+              <text class="s" x="672" y="300" text-anchor="middle">the hub's own host · :8087</text>
+
+              <path class="line" d="M182,182 L256,182" marker-end="url(#ah)" />
+              <text class="s" x="220" y="168" text-anchor="middle">HTTP</text>
+              <path class="line" d="M478,170 C525,170 525,80 566,80" marker-end="url(#ah)" />
+              <path class="line" d="M478,182 L566,182" marker-end="url(#ah)" />
+              <path class="line" d="M478,194 C525,194 525,284 566,284" marker-end="url(#ah)" />
+              <text class="s" x="522" y="136" text-anchor="middle">polls</text>
+              <text class="s" x="522" y="236" text-anchor="middle">proxies</text>
+
+              <text class="s" x="102" y="252" text-anchor="middle">“who is this?” →</text>
+              <text class="s" x="102" y="270" text-anchor="middle">Tailscale whois</text>
+
+              <rect class="box ext" x="214" y="362" width="150" height="58" rx="10" />
+              <text class="t" x="289" y="386" text-anchor="middle">NVD feeds</text>
+              <text class="s" x="289" y="406" text-anchor="middle">CVE data, daily</text>
+              <rect class="box ext" x="378" y="362" width="150" height="58" rx="10" />
+              <text class="t" x="453" y="386" text-anchor="middle">ntfy</text>
+              <text class="s" x="453" y="406" text-anchor="middle">alerts to your phone</text>
+              <path class="line ext" d="M330,248 L300,356" marker-end="url(#ah)" />
+              <path class="line ext" d="M410,248 L442,356" marker-end="url(#ah)" />
+            </svg>
+          </div>
+          <p>
+            An agent can also be opened directly at <code>http://host:8087</code>. You then see that host's page on its
+            own, without the overview, the CVEs or the activity log, which all live on the hub.
+          </p>
+        </section>
+
+        <!-- ─────────────────────────── Operators ─────────────────────────── -->
+        <section id="operators">
+          <h2>Who can press buttons <a class="anchor" href="#operators" aria-hidden="true">#</a></h2>
+          <p>
+            Anyone who can reach the hub can <em>read</em> everything. Only <b>operators</b> see buttons. Operators are
+            listed by Tailscale login, machine name or tag in <code>services.fleet-hub.operators</code>, and again on
+            each host in <code>services.fleet-agent.operators</code>.
+          </p>
+          <p>
+            Fleet doesn't use passwords. When you press a button, the hub asks its local <code>tailscaled</code> who is
+            calling from your address and checks the answer against its list. The agent then does the same check
+            against its own list. In that check the caller is the hub, so the hub's machine (or its owner) must be in
+            every agent's list too. Requests sent from another website are refused, even from an operator's machine.
+          </p>
+          <div class="callout">
+            <p><b>What a non-operator sees:</b> the same pages, with no buttons. That means no actions on the cards,
+            no “build latest”, no “Switch to #N” on the timeline, no DNS pause and no deploy box. Ctrl+K offers
+            only navigation and tabs.</p>
+          </div>
+          <p>
+            Even for operators, Fleet can only do what each host allows. A host declares its actions (named systemd
+            units), and whether it allows rollbacks and deploys. A polkit rule lets the agent's unprivileged user start
+            exactly those units and nothing else.
+          </p>
+        </section>
+
+        <!-- ─────────────────────────── Overview ─────────────────────────── -->
+        <section id="overview">
+          <h2>The fleet overview <a class="anchor" href="#overview" aria-hidden="true">#</a></h2>
+          <p>The hub's front page has one card per host. It refreshes every 30 seconds.</p>
+          <figure>
+            <picture>
+              <source srcset="img/overview-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/overview-light.webp" width="1240" height="500" alt="The fleet overview: a summary line, a build latest everywhere button, and a card for each of three hosts" />
+            </picture>
+          </figure>
+          <ol class="marks">
+            <li>
+              <b>The fleet in one line:</b> how many hosts answered the hub's last poll, the newest nixpkgs running
+              anywhere, and the nixpkgs pinned in the configuration's <code>flake.lock</code>.
+            </li>
+            <li>
+              <b>Build latest everywhere</b> (operators): every host that allows deploys builds the configuration's
+              newest commit. Nothing changes until you deploy. See <a href="#build-everywhere">below</a>.
+            </li>
+            <li>
+              <b>The host's name</b> opens its page. The dot next to it is green when the agent answered and amber when
+              it didn't (“last seen 5 minutes ago”). A host that has never answered shows “never reached”.
+            </li>
+            <li>
+              <b>What it runs:</b> the NixOS version (its last part is the nixpkgs commit), the kernel, the
+              configuration commit it was built from (<span class="change">dirty</span> if built from uncommitted
+              changes), the generation number and when it was built, and the uptime.
+            </li>
+            <li>
+              <b>Badges</b> for anything that needs a look:
+              <span class="badge warn">config 2 commits behind</span> means the configuration has newer commits than
+              this host was built from (see <a href="#inputs">“behind”</a>).
+              <span class="badge warn">reboot for the new kernel</span> means a switch installed a kernel the host
+              isn't running yet. <span class="badge quiet">changed since boot</span> means the running system differs
+              from the one it booted, but the kernel is the same, so no reboot is needed.
+            </li>
+            <li>
+              <b>CVEs:</b> <span class="badge bad">138 high+ CVEs fixed upstream</span> counts the critical and
+              high-severity CVEs that a newer release already fixes, so an upgrade could clear them. Hover for the full
+              breakdown, or click to open the host. When no fix is out yet it reads
+              <span class="badge quiet">12 high+ CVEs, no fix yet</span>. See <a href="#cves">CVEs</a>.
+            </li>
+            <li>
+              <b>Unattended upgrades</b> (<code>system.autoUpgrade</code>): when the last one ran and when the next is
+              due. A failed or interrupted run shows in red, with its exit status.
+            </li>
+            <li>
+              <b>Service health:</b> “No failed units · 2 watched up”, or the names of the failed and stopped units in
+              red. See <a href="#health">Services</a>.
+            </li>
+            <li>
+              <b>The host's actions</b> (operators), such as <code>upgrade</code> and <code>reboot</code>. A dot on a
+              button means it's running now. See <a href="#actions">Upgrade and reboot</a>.
+            </li>
+          </ol>
+          <p>
+            Below the cards is the <a href="#activity">activity log</a>. In the browser tab, if the hub was updated
+            after you opened the page, a bar at the top offers <b>Reload</b>.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Host ───────────────────────────── -->
+        <section id="host">
+          <h2>A host's page <a class="anchor" href="#host" aria-hidden="true">#</a></h2>
+          <p>
+            The top of a host's page says what it runs, and gives operators its buttons. Below that, the
+            <a href="#timeline">timeline</a> sits on the left, and three tabs on the right: Changes, Flake inputs and
+            CVEs.
+          </p>
+          <figure>
+            <picture>
+              <source srcset="img/host-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/host-light.webp" width="1240" height="408" alt="A host's page header: facts, service pills, DNS blocking, action buttons, a build ready to deploy, and a note about the booted system" />
+            </picture>
+            <figcaption>The build of <span class="mono">3c9e1f2</span> waiting to deploy is staged for this picture.</figcaption>
+          </figure>
+          <ol class="marks">
+            <li>
+              <b>Facts:</b> as on the card, plus how many generations are kept. Through the hub it also shows how many
+              commits behind the configuration this host is.
+            </li>
+            <li>
+              <b>Watched services</b> and any failed unit, each with its state. Hover a pill for the unit's description
+              and how long it's been in that state.
+            </li>
+            <li>
+              <b>DNS blocking</b>, on hosts that run blocky. Operators can pause it. See <a href="#health">Services and
+              DNS blocking</a>.
+            </li>
+            <li>
+              <b>Buttons</b> (operators): the host's actions, then <b>build latest</b> if deploys are on.
+            </li>
+            <li>
+              <b>A build ready to deploy:</b> a build newer than what's running. It shows the commit and how many units
+              the switch would restart or stop, and whether the new kernel needs a reboot. <b>Review &amp; deploy</b>
+              opens the <a href="#deploy">deploy dialog</a>. Once the host runs its newest build, this turns into a
+              quiet “Running the latest build”.
+            </li>
+            <li>
+              <b>Since boot:</b> the host switched after it booted. The note says whether the kernel changed, and so
+              whether a reboot is needed to run it.
+            </li>
+            <li>
+              <b>Tabs:</b> what changed in the selected comparison, the flake inputs (with a count of stale ones in
+              red), and CVEs. Arrow keys move between them.
+            </li>
+          </ol>
+        </section>
+
+        <!-- ─────────────────────────── Timeline ─────────────────────────── -->
+        <section id="timeline">
+          <h2>The timeline <a class="anchor" href="#timeline" aria-hidden="true">#</a></h2>
+          <p>
+            The left column lists every system generation the host keeps, newest first. When the running system isn't
+            the one the host booted, the boot appears in the list as an event of its own (“Booted”).
+          </p>
+          <figure class="narrow">
+            <picture>
+              <source srcset="img/timeline-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/timeline-light.webp" width="520" height="428" alt="The timeline: generation #211 marked next boot and running, older generations below with their change counts and sizes, and a Switch to button on the one under the pointer" />
+            </picture>
+          </figure>
+          <ol class="marks">
+            <li>
+              <b>Where each generation stands:</b> <span class="badge info">next boot</span> is the default boot entry.
+              <span class="badge ok">running</span> is what runs now. <span class="badge warn">booted</span> is what the
+              host booted into. After a normal switch, next boot and running are the same generation.
+            </li>
+            <li>
+              <b>What changed from the generation before:</b> <span class="add">+added</span>,
+              <span class="remove">−removed</span> and <span class="change">~updated</span> packages, and the
+              number of store paths rebuilt. “No package changes” means only configuration moved, for example a
+              changed option or a new unit file.
+            </li>
+            <li><b>Closure size:</b> everything the system needs, on disk.</li>
+            <li>
+              <b>Switch to #N…</b> (operators, on hosts that allow rollbacks) appears when you point at a generation.
+              See <a href="#rollback">Rolling back</a>.
+            </li>
+          </ol>
+          <p>
+            Click a generation to compare it with the one before it in the Changes tab. Click “Booted” to see everything
+            that changed since boot. The page starts on “Since boot” when that differs, and on the newest generation
+            otherwise.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Diffs ───────────────────────────── -->
+        <section id="diffs">
+          <h2>Diffs and sizes <a class="anchor" href="#diffs" aria-hidden="true">#</a></h2>
+          <p>
+            A diff compares the <em>closures</em> of two systems, meaning every store path each one needs. Packages are
+            matched by name and compared by version. The first diff between two generations can take a few seconds.
+            After that it's instant, because store paths never change and the agent keeps the results on disk.
+          </p>
+          <figure>
+            <picture>
+              <source srcset="img/diff-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/diff-light.webp" width="784" height="520" alt="A diff from #187 to #188: size and store path totals, the rebuilt count, Updated/Added/Removed tabs, a filter, and a table of packages with old and new versions and size bars" />
+            </picture>
+          </figure>
+          <ol class="marks">
+            <li><b>Size:</b> how much the closure grew or shrank, and its new total. Then the number of store paths.</li>
+            <li>
+              <b>Rebuilt:</b> store paths whose name and version stayed the same but whose hash changed. Something
+              underneath them moved, such as a dependency or a build flag. A nixpkgs bump rebuilds hundreds. Hover it
+              for the definition.
+            </li>
+            <li><b>Updated, Added, Removed:</b> the diff opens on the first of these tabs that has anything in it.</li>
+            <li><b>Filter</b> by package name.</li>
+            <li>
+              <b>Versions:</b> <span class="remove">old</span> → <span class="add">new</span>. When a package has several
+              versions installed, each one that came or went is listed: <span class="mono">systemd 262
+              <span class="add">+259.3</span></span> means a second systemd appeared next to the first. That usually
+              means a second nixpkgs got into the closure, from a flake input that doesn't
+              <code>follows = "nixpkgs"</code>.
+            </li>
+            <li><b>Size change</b> of each package, with a bar scaled to the biggest change in the list.</li>
+          </ol>
+          <p>
+            The same comparison appears before every deploy and rollback, between what's running and what you're about
+            to switch to.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Inputs ───────────────────────────── -->
+        <section id="inputs">
+          <h2>Flake inputs and “behind” <a class="anchor" href="#inputs" aria-hidden="true">#</a></h2>
+          <figure>
+            <picture>
+              <source srcset="img/inputs-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/inputs-light.webp" width="784" height="434" alt="The flake inputs tab: a check that the host runs the locked nixpkgs, and each input with an age bar, its age in days and a link to its repository" />
+            </picture>
+          </figure>
+          <ol class="marks">
+            <li>
+              <b>Does the host run the nixpkgs in the lock?</b> ✓ when it does. ↑ when it's <em>newer</em>, which is
+              normal for a host whose unattended upgrade pulls the latest nixpkgs itself. ⚠ when it's older, which
+              means you need to rebuild to apply the lock.
+            </li>
+            <li>
+              <b>Age</b> of each input's locked commit, stalest first. The bar fills over a year. Green is under 30
+              days, teal under 90, amber under 180, and red after that, which counts as stale.
+            </li>
+            <li><b>Days</b> since that commit, and a link to it. Inputs that only <code>follows</code> another are listed last.</li>
+          </ol>
+          <h3>The three kinds of “behind”</h3>
+          <table class="ref">
+            <thead>
+              <tr><th>Badge</th><th>Means</th><th>Fix</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="badge warn">config 2 commits behind</span></td>
+                <td>The newest configuration commit that any host has built or runs is 2 commits ahead of the one this host was built from.</td>
+                <td><a href="#deploy">Build and deploy</a> it.</td>
+              </tr>
+              <tr>
+                <td><span class="badge warn">behind the fleet</span></td>
+                <td>Another host runs a newer nixpkgs. Fleet compares nixpkgs by commit date.</td>
+                <td>Upgrade, or deploy the newer config.</td>
+              </tr>
+              <tr>
+                <td><span class="badge warn">behind the lock</span></td>
+                <td>The configuration's <code>flake.lock</code> pins a newer nixpkgs than this host runs.</td>
+                <td>Deploy the config.</td>
+              </tr>
+              <tr>
+                <td><span class="badge info">ahead of its lock</span></td>
+                <td>The host updated nixpkgs on its own (an upgrade with <code>--update-input</code> or <code>--override-input</code>). Expected, not a problem.</td>
+                <td>Nothing to do.</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <!-- ───────────────────────────── CVEs ───────────────────────────── -->
+        <section id="cves">
+          <h2>CVEs <a class="anchor" href="#cves" aria-hidden="true">#</a></h2>
+          <p>
+            When the hub has CVE scans turned on, it keeps a copy of the NVD's vulnerability data, updated daily. It
+            checks each host's installed packages against that data, and checks again whenever a host's system
+            changes. The CVEs tab lists what matched.
+          </p>
+          <figure>
+            <picture>
+              <source srcset="img/cves-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/cves-light.webp" width="784" height="640" alt="The CVEs tab: scan time, counts by severity, a filter, packages grouped with their CVE counts, and one package opened to show its CVEs with scores, fixed-in versions and summaries" />
+            </picture>
+          </figure>
+          <ol class="marks">
+            <li><b>When</b> the host was last scanned, how many packages were checked, and how fresh the NVD data is.</li>
+            <li>
+              <b>Distinct CVEs by severity.</b> One CVE that affects three installed versions of a package counts once.
+              CVEs without a score are hidden until you tick “unscored”. The filter matches package names, CVE ids,
+              severities and words in the summaries.
+            </li>
+            <li><b>One row per package</b>, worst first, with its installed versions. Click a row to open it.</li>
+            <li>
+              <b>High+ fixed upstream:</b> how many of the package's critical or high CVEs already have a fixed release
+              out. Usually that means updating nixpkgs would clear them.
+            </li>
+            <li>
+              <b>Each CVE:</b> its NVD link, score and severity, and the fixed version (“fixed in 1.2.7”, shown per
+              version when they differ), then when it was published and its summary.
+            </li>
+          </ol>
+          <div class="callout warn">
+            <p>
+              <b>Read these as leads, not verdicts.</b> Packages are matched to the NVD by name and version. nixpkgs often
+              patches a fix in without bumping the version, so a fixed CVE can still show here. Also, some nixpkgs
+              names belong to a different product in the NVD. Check before acting, and add false positives (CVE ids, or
+              package names that match the wrong product) to <code>services.fleet-hub.cve.ignore</code>.
+            </p>
+          </div>
+        </section>
+
+        <!-- ───────────────────────────── Health ───────────────────────────── -->
+        <section id="health">
+          <h2>Services and DNS blocking <a class="anchor" href="#health" aria-hidden="true">#</a></h2>
+          <p>
+            Every host reports its failed systemd units. A host can also name units to <b>watch</b>
+            (<code>services.fleet-agent.watch</code>). These show on its page as pills, green when running and red
+            otherwise. A oneshot service counts as healthy between runs if its last run succeeded (“ran ok”). On the
+            overview card the same information is one line: “No failed units · 8 watched up”, or the units with
+            problems.
+          </p>
+          <p>
+            On a host running <b>blocky</b>, the page shows whether DNS blocking is on. Operators can press <b>pause 5
+            min</b> to let a blocked site through. The page then counts down, and blocky turns blocking back on by
+            itself when the time is up. You don't have to remember. <b>resume now</b> ends the pause early.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Activity ───────────────────────────── -->
+        <section id="activity">
+          <h2>Activity <a class="anchor" href="#activity" aria-hidden="true">#</a></h2>
+          <p>
+            The hub records everything started through it: who started it (their Tailscale machine, with the login on
+            hover), on which host, what it was, and how it ended. The overview shows the whole fleet's activity, and
+            a host's page shows only that host's.
+          </p>
+          <figure>
+            <picture>
+              <source srcset="img/activity-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/activity-light.webp" width="1240" height="300" alt="The activity log: deploys and builds on each host, who started them, done, and how long ago" />
+            </picture>
+          </figure>
+          <p>
+            Outcomes are <b>running</b>, <b>done</b>, <b>failed</b>, <b>not started</b> (refused, for example because
+            you're not an operator on that host), or <b>outcome unknown</b> (the hub restarted while the job ran). The
+            hub keeps following a run after you close its dialog.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Run dialog ───────────────────────────── -->
+        <section id="run-dialog">
+          <h2>The run dialog <a class="anchor" href="#run-dialog" aria-hidden="true">#</a></h2>
+          <p>Every button that does something opens the same dialog. It works in two stages.</p>
+          <p>
+            <b>Confirm.</b> The dialog first says what the button will do. For a deploy or a rollback it also shows the
+            diff and the units it would touch. Anything that switches the system or takes the host down asks you to
+            type the host's name. <b>Start</b> stays disabled until you do. Nothing has happened yet, so Cancel is
+            always safe.
+          </p>
+          <p><b>Run.</b> After Start, the dialog follows the job:</p>
+          <figure>
+            <picture>
+              <source srcset="img/run-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/run-light.webp" width="792" height="595" alt="The run dialog while a build runs: status Running, the unit's name, and its log streaming in" />
+            </picture>
+            <figcaption>A build, partway through. The log lines are made up for the picture.</figcaption>
+          </figure>
+          <ol class="marks">
+            <li>
+              <b>Status</b> and the systemd unit doing the work. A job runs as a real unit on the host, so
+              <code>journalctl -u</code> with that unit's name shows the same log.
+            </li>
+            <li>
+              <b>The unit's log</b>, live. If the stream drops, for example because the hub restarted during a switch
+              that updated it, the dialog reconnects and replays what you missed.
+            </li>
+          </ol>
+          <p>
+            <b>Closing the dialog doesn't stop the job.</b> It keeps running on the host, and the activity log records
+            how it ends. When it finishes:
+          </p>
+          <figure>
+            <picture>
+              <source srcset="img/run-done-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/run-done-light.webp" width="792" height="617" alt="The run dialog after the build: Finished, the full log, and a Review deploy button" />
+            </picture>
+          </figure>
+          <ol class="marks">
+            <li>
+              <b>How it ended:</b> “Finished in 163s”, or “Failed (exit-code)” in red. For a reboot it's
+              “Back up after 48s, on a new boot”. After a switch that replaced the agent itself, the new agent can't
+              report the old run, so the dialog checks whether the host now runs what you switched to. If it does, it
+              says “Switched · … log ends here”.
+            </li>
+            <li><b>A next step</b>, when there is one: after a build, <b>Review deploy</b>.</li>
+          </ol>
+        </section>
+
+        <!-- ───────────────────────────── Actions ───────────────────────────── -->
+        <section id="actions">
+          <h2>Upgrade and reboot <a class="anchor" href="#actions" aria-hidden="true">#</a></h2>
+          <p>
+            A host's <b>actions</b> are systemd units it lets Fleet start, each under a name. The two common ones are:
+          </p>
+          <ul>
+            <li>
+              <b>upgrade</b> runs <code>nixos-upgrade.service</code> now, the same unattended upgrade
+              <code>system.autoUpgrade</code> runs on its timer. Afterwards the card's upgrade line and the timeline show
+              the result.
+            </li>
+            <li>
+              <b>reboot</b> starts <code>reboot.target</code>. You type the host's name to confirm. The status reads
+              “Going down · waiting for the host to come back…”, and ends with “Back up after Ns, on a new boot” once the
+              agent answers from a new boot. If you reboot the host the hub runs on, the page loses the hub too until it
+              comes back.
+            </li>
+          </ul>
+          <p>
+            Any other unit works the same way, for example a backup job. On the overview each action is a button on the
+            host's card, and on the host's page it's a button in the header.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Deploy ───────────────────────────── -->
+        <section id="deploy">
+          <h2>Build → review → deploy <a class="anchor" href="#deploy" aria-hidden="true">#</a></h2>
+          <p>
+            On a host with deploys on, you can bring it to the configuration's newest commit from the page, the way
+            <code>nixos-rebuild switch</code> would. The difference is that you see exactly what will change before
+            anything does. Each host builds its own system, so a Raspberry Pi builds for aarch64 on itself and needs
+            no remote builder.
+          </p>
+          <div class="diagram" role="img" aria-label="Four steps: build on the host, review the diff and unit changes, confirm by typing the host's name, deploy that exact build, after which a new generation is running and the old one is kept.">
+            <svg viewBox="0 0 800 232" aria-hidden="true">
+              <defs>
+                <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path class="arrow" d="M0,0 L10,5 L0,10 z" />
+                </marker>
+              </defs>
+              <g>
+                <rect class="box" x="6" y="30" width="176" height="150" rx="12" />
+                <circle class="step" cx="30" cy="30" r="13" /><text class="step-n" x="30" y="35" text-anchor="middle">1</text>
+                <text class="t" x="94" y="64" text-anchor="middle">Build</text>
+                <text class="m" x="94" y="84" text-anchor="middle">fleet-build@head</text>
+                <text class="s" x="94" y="110" text-anchor="middle">on the host, as root:</text>
+                <text class="s" x="94" y="128" text-anchor="middle">fetch the commit, build,</text>
+                <text class="s" x="94" y="146" text-anchor="middle">dry-activate; kept as</text>
+                <text class="s" x="94" y="164" text-anchor="middle">a GC root</text>
+              </g>
+              <path class="line" d="M182,105 L212,105" marker-end="url(#ah2)" />
+              <g>
+                <rect class="box" x="216" y="30" width="176" height="150" rx="12" />
+                <circle class="step" cx="240" cy="30" r="13" /><text class="step-n" x="240" y="35" text-anchor="middle">2</text>
+                <text class="t" x="304" y="64" text-anchor="middle">Review</text>
+                <text class="s" x="304" y="92" text-anchor="middle">diff: running → build</text>
+                <text class="s" x="304" y="110" text-anchor="middle">units it would stop,</text>
+                <text class="s" x="304" y="128" text-anchor="middle">restart, reload, start</text>
+                <text class="s" x="304" y="146" text-anchor="middle">new kernel? reboot</text>
+              </g>
+              <path class="line" d="M392,105 L422,105" marker-end="url(#ah2)" />
+              <rect class="gate" x="317" y="192" width="180" height="30" rx="15" />
+              <text class="s" x="407" y="212" text-anchor="middle" style="fill: var(--change); font-weight: 600">type the host's name</text>
+              <path class="line" d="M407,192 L407,108" />
+              <g>
+                <rect class="box hub" x="426" y="30" width="176" height="150" rx="12" />
+                <circle class="step" cx="450" cy="30" r="13" /><text class="step-n" x="450" y="35" text-anchor="middle">3</text>
+                <text class="t" x="514" y="64" text-anchor="middle">Deploy</text>
+                <text class="m" x="514" y="84" text-anchor="middle">fleet-deploy@rev</text>
+                <text class="s" x="514" y="110" text-anchor="middle">system profile → that</text>
+                <text class="s" x="514" y="128" text-anchor="middle">exact store path, then</text>
+                <text class="s" x="514" y="146" text-anchor="middle">switch-to-configuration</text>
+              </g>
+              <path class="line" d="M602,105 L632,105" marker-end="url(#ah2)" />
+              <g>
+                <rect class="box" x="636" y="30" width="158" height="150" rx="12" />
+                <circle class="step" cx="660" cy="30" r="13" /><text class="step-n" x="660" y="35" text-anchor="middle">4</text>
+                <text class="t" x="715" y="64" text-anchor="middle">Switched</text>
+                <text class="s" x="715" y="92" text-anchor="middle">a new generation,</text>
+                <text class="s" x="715" y="110" text-anchor="middle">running + next boot</text>
+                <text class="s" x="715" y="136" text-anchor="middle">the old one is kept:</text>
+                <text class="s" x="715" y="154" text-anchor="middle">Switch to #N undoes it</text>
+              </g>
+            </svg>
+          </div>
+          <ol>
+            <li>
+              <b>build latest</b> on the host's page fetches the configuration's newest commit and builds that host's
+              system, on the host. It also asks <code>switch-to-configuration dry-activate</code> what a switch would
+              do. Nothing changes on the running system. Builds are kept until newer ones replace them.
+            </li>
+            <li>
+              When the build finishes, press <b>Review deploy</b> in the dialog, or later <b>Review &amp; deploy</b>
+              in the header box. The dialog shows the package diff from what's running, and which units the switch
+              would stop, restart, reload and start:
+            </li>
+          </ol>
+          <figure>
+            <picture>
+              <source srcset="img/deploy-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/deploy-light.webp" width="792" height="682" alt="The deploy dialog: a package diff of 75 updates, the units the switch would stop, restart, reload and start, and a box to type the host's name" />
+            </picture>
+            <figcaption>Staged for this picture: a made-up revision, with a real diff from the same host.</figcaption>
+          </figure>
+          <ol class="marks">
+            <li>
+              <b>Packages:</b> the counts, then the first twelve changes. The full list is the same as a
+              <a href="#diffs">diff</a>.
+            </li>
+            <li>
+              <b>Units:</b> what the switch will do to running services. Restarting <code>sshd</code> or a DNS server
+              is worth knowing before you press Start. User units that changed are listed too. The switch doesn't
+              restart those, so restart them by hand.
+            </li>
+            <li><b>Type the host's name</b> to enable Start.</li>
+          </ol>
+          <ol start="3">
+            <li>
+              Start runs <code>fleet-deploy@&lt;rev&gt;</code>. It points the system profile at <em>exactly the build you
+              reviewed</em> (not a rebuild that could differ) and switches. Follow it in the log. Done when the status
+              reads “Finished”, the timeline has a new generation marked <span class="badge ok">running</span>, and the
+              card's “commits behind” badge is gone.
+            </li>
+          </ol>
+          <div class="callout">
+            <p>
+              The hub's own host can deploy itself too. The hub restarts during the switch, the log stream drops and
+              reconnects, and the page may offer <b>Reload</b> because the app itself was updated.
+            </p>
+          </div>
+        </section>
+
+        <!-- ───────────────────────────── Build everywhere ───────────────────────────── -->
+        <section id="build-everywhere">
+          <h2>Build latest everywhere <a class="anchor" href="#build-everywhere" aria-hidden="true">#</a></h2>
+          <p>
+            On the overview, <b>build latest everywhere</b> starts “build latest” on every reachable host that allows
+            deploys, all at once. Each card follows its own build (“Building the latest configuration · 2m 10s”) and
+            then shows <span class="add">Built 3c9e1f2 · review &amp; deploy</span>. Deploying is still one host at a
+            time from each host's page, so you see each host's diff before it switches.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Rollback ───────────────────────────── -->
+        <section id="rollback">
+          <h2>Rolling back <a class="anchor" href="#rollback" aria-hidden="true">#</a></h2>
+          <p>
+            On a host that allows rollbacks, point at any generation on the timeline other than the running one and
+            press <b>Switch to #N…</b>. This works like <code>nixos-rebuild switch --rollback</code>, but for any kept
+            generation, forwards as well as back. The dialog shows what would change from the running system:
+          </p>
+          <figure>
+            <picture>
+              <source srcset="img/rollback-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/rollback-light.webp" width="792" height="331" alt="The switch dialog for generation #210: what changes from the running system, and a box to type the host's name" />
+            </picture>
+          </figure>
+          <p>
+            Type the host's name and press Start. Generation #N becomes the running system and the default boot entry.
+            It's done when its timeline entry shows <span class="badge ok">running</span> and
+            <span class="badge info">next boot</span>. To undo, switch to the generation you came from.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Palette ───────────────────────────── -->
+        <section id="palette">
+          <h2>Ctrl+K <a class="anchor" href="#palette" aria-hidden="true">#</a></h2>
+          <p>
+            Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) anywhere for a list of everything
+            the page lets you do. Type to filter, use the arrow keys to move, <kbd>Enter</kbd> to run and
+            <kbd>Esc</kbd> to close.
+          </p>
+          <figure class="narrow">
+            <picture>
+              <source srcset="img/palette-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="img/palette-light.webp" width="632" height="518" alt="The command palette on a host page: review and deploy, build latest, the host's actions, tab switches, and go-to entries for the other hosts" />
+            </picture>
+          </figure>
+          <p>
+            It lists the page's own commands first, then navigation to other hosts. With nothing typed, your recent
+            commands come first. Commands marked <b>asks first</b> open the same confirmation as their button. A
+            command that acts at once without asking, such as pausing DNS blocking, never shows up in Recent, so
+            pressing Ctrl+K and Enter can't repeat it by accident.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Alerts ───────────────────────────── -->
+        <section id="alerts">
+          <h2>Phone alerts <a class="anchor" href="#alerts" aria-hidden="true">#</a></h2>
+          <p>
+            With an ntfy topic set up, the hub sends a notification when a host stops answering, a unit fails, or a
+            watched unit goes down. It waits until the problem has lasted three minutes (configurable), so units
+            restarting during a switch don't page you. It sends a second notification when the problem clears. Tapping
+            a notification opens the hub. The hub remembers what it has announced, so restarting it doesn't repeat old
+            alerts.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Recipes ───────────────────────────── -->
+        <section id="recipes">
+          <h2>Common tasks <a class="anchor" href="#recipes" aria-hidden="true">#</a></h2>
+
+          <h3>“Is everything OK?”</h3>
+          <p>
+            Open the overview. All dots green, no red lines on the cards and no amber badges means yes. A red upgrade or
+            health line names what failed. Open the host and check its service pills, or run
+            <code>journalctl -u &lt;unit&gt;</code> on it.
+          </p>
+
+          <h3>“I pushed a config change. Put it on the hosts.”</h3>
+          <ol>
+            <li>Within a minute or so, each host's card shows <span class="badge warn">config N commits behind</span> once any host has built the new commit. Or press <b>build latest everywhere</b> right away.</li>
+            <li>When each build is done, open the host, press <b>Review &amp; deploy</b>, read the diff and the unit list, type the name, then Start.</li>
+            <li>Check that the badge is gone and the new generation is <span class="badge ok">running</span>. If the dialog says the new kernel needs a reboot, press <b>reboot</b> when it suits you.</li>
+          </ol>
+
+          <h3>“Something broke after the last switch.”</h3>
+          <ol>
+            <li>On the host's page, click the newest generation to see what changed in it. The diff often shows the culprit.</li>
+            <li>Point at the previous generation, press <b>Switch to #N…</b>, type the name, then Start.</li>
+            <li>Fix the configuration, then build and deploy again.</li>
+          </ol>
+
+          <h3>“What changed since this machine booted?”</h3>
+          <p>
+            Open the host's page. When the systems differ, it opens on “Since boot”. Otherwise click “Booted” in the
+            timeline, or use Ctrl+K → “Changes since boot”.
+          </p>
+
+          <h3>“A site I need is blocked by DNS.”</h3>
+          <p>On the DNS host's page, press <b>pause 5 min</b>. Blocking comes back by itself.</p>
+
+          <h3>“Which CVEs should I care about?”</h3>
+          <p>
+            Start with the red badge on each card, which counts critical and high CVEs that already have a fix out. On
+            the host's CVEs tab, open the packages marked “high+ fixed upstream”. If nixpkgs has the fixed version, an
+            upgrade or a deploy of a newer lock clears them. Add false positives to the ignore list.
+          </p>
+        </section>
+
+        <!-- ───────────────────────────── Setup ───────────────────────────── -->
+        <section id="setup">
+          <h2>Turning features on <a class="anchor" href="#setup" aria-hidden="true">#</a></h2>
+          <p>
+            Everything beyond reading is off until a host's configuration turns it on. Fleet's
+            <a href="https://github.com/kmboyle/Fleet#readme">README</a> has the full options. In short:
+          </p>
+          <table class="ref">
+            <thead>
+              <tr><th>To see…</th><th>Set</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>a host at all</td><td><code>services.fleet-agent.enable</code>, and the host in <code>services.fleet-hub.hosts</code></td></tr>
+              <tr><td>flake input ages, “behind the lock”</td><td><code>services.fleet-agent.flakeLock</code> / <code>services.fleet-hub.flakeLock</code></td></tr>
+              <tr><td>buttons</td><td><code>services.fleet-hub.operators</code> and <code>services.fleet-agent.operators</code> (include the hub)</td></tr>
+              <tr><td>upgrade, reboot, other actions</td><td><code>services.fleet-agent.actions.&lt;name&gt;.unit</code></td></tr>
+              <tr><td>Switch to #N</td><td><code>services.fleet-agent.rollback = true</code></td></tr>
+              <tr><td>build latest, deploy</td><td><code>services.fleet-agent.deploy</code> (<code>enable</code>, <code>flake</code>, <code>sshKey</code> for a private repo)</td></tr>
+              <tr><td>watched services</td><td><code>services.fleet-agent.watch</code></td></tr>
+              <tr><td>DNS blocking</td><td><code>services.fleet-agent.blocky</code> (blocky's HTTP API)</td></tr>
+              <tr><td>CVEs</td><td><code>services.fleet-hub.cve.enable</code>, <code>cve.ignore</code></td></tr>
+              <tr><td>phone alerts</td><td><code>services.fleet-hub.alerts.ntfyUrlFile</code></td></tr>
+            </tbody>
+          </table>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

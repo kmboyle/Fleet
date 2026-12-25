@@ -39,7 +39,7 @@
 
 <section class="diff card">
   <header>
-    <h2>{title}</h2>
+    <h2>{title} <a class="help" href="/guide/#diffs" target="_blank" title="How to read a diff, in the guide">?</a></h2>
     <div class="stats">
       <span><b>{signedBytes(diff.sizeTo - diff.sizeFrom)}</b> <span class="muted">→ {bytes(diff.sizeTo)}</span></span>
       <span><b>{diff.pathsTo.toLocaleString()}</b> <span class="muted">store paths ({diff.pathsTo - diff.pathsFrom >= 0 ? '+' : ''}{diff.pathsTo - diff.pathsFrom})</span></span>
@@ -111,6 +111,24 @@
   h2 {
     margin: 0 0 0.4rem;
     font-size: 1.2rem;
+  }
+  .help {
+    display: inline-grid;
+    place-items: center;
+    width: 1.3rem;
+    height: 1.3rem;
+    margin-left: 0.3rem;
+    vertical-align: 0.15em;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .help:hover {
+    border-color: var(--accent);
+    color: var(--accent-text);
   }
   .stats {
     display: flex;

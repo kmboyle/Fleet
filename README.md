@@ -25,6 +25,9 @@ boot), and how stale each flake input is.
         with deploys on builds the head; deploy from each host's page
   - [x] service health: failed and watched units, blocky panel, ntfy alerts
 
+A [guide](ui/public/guide/index.html) for first-time users ships with the
+UI: the hub and each agent serve it at `/guide/`, linked from every page.
+
 ## Run it
 
 ```bash

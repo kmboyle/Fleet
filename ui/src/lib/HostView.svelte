@@ -271,7 +271,10 @@
 </script>
 
 <main>
-  {@render nav?.()}
+  <div class="topline">
+    {@render nav?.()}
+    <a class="guide" href="/guide/" title="How Fleet works and what each screen shows">Guide</a>
+  </div>
   {#if error}
     <p class="error">Can't reach the agent: {error}</p>
   {:else if !host}
@@ -448,6 +451,21 @@
     max-width: 1300px;
     margin: 0 auto;
     padding: clamp(1rem, 3vw, 2rem);
+  }
+  .topline {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .guide {
+    margin-bottom: 1rem;
+    margin-left: auto;
+    font-size: 0.9rem;
+    text-decoration: none;
+  }
+  .guide:hover {
+    text-decoration: underline;
   }
   .host {
     display: flex;

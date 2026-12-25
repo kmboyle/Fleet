@@ -191,7 +191,10 @@
 </script>
 
 <header class="top">
-  <h1>Fleet</h1>
+  <div class="title">
+    <h1>Fleet</h1>
+    <a class="guide" href="/guide/" title="How Fleet works and what each screen shows">Guide</a>
+  </div>
   <div class="facts">
     <span><b>{online}</b> of {fleet.hosts.length} online</span>
     {#if fleet.newest}
@@ -321,6 +324,19 @@
 <style>
   .top {
     margin-bottom: 1.75rem;
+  }
+  .title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .guide {
+    font-size: 0.9rem;
+    text-decoration: none;
+  }
+  .guide:hover {
+    text-decoration: underline;
   }
   h1 {
     margin: 0 0 0.35rem;
